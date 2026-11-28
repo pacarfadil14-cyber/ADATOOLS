@@ -1,0 +1,4683 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  LayoutDashboard,
+  BookOpen,
+  Calendar as CalendarIcon,
+  BarChart3,
+  Calculator,
+  Settings,
+  Plus,
+  Search,
+  Filter,
+  ArrowUpRight,
+  ArrowDownRight,
+  Wallet,
+  TrendingUp,
+  TrendingDown,
+  Award,
+  AlertCircle,
+  CheckCircle2,
+  Trash2,
+  Edit3,
+  Eye,
+  Download,
+  Upload,
+  RefreshCw,
+  Target,
+  Brain,
+  Info,
+  X,
+  ChevronLeft,
+  ChevronRight,
+  DollarSign,
+  Briefcase,
+  ShieldAlert,
+  Sparkles,
+  FileSpreadsheet,
+  Database,
+  Sun,
+  Moon,
+  Clock,
+  Activity
+} from 'lucide-react';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  PieChart,
+  Pie,
+  Cell,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip as RechartsTooltip,
+  Legend,
+  ReferenceLine
+} from 'recharts';
+
+// ============================================================================
+// 1. UTILITIES & FINANCIAL FORMULAS
+// ============================================================================
+
+const STORAGE_KEY_USER = 'dk_trading_journal_user_v1';
+const STORAGE_KEY_DEMO = 'dk_trading_journal_demo_v1';
+const STORAGE_KEY_MODE = 'dk_trading_journal_mode_v1';
+
+const DEFAULT_PAIRS = ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'BTCUSD', 'ETHUSD', 'US30', 'NAS100'];
+const MARKETS = ['Forex', 'Gold / Metals', 'Crypto', 'Indices', 'Stocks', 'Lainnya'];
+const EMOTIONS = [
+  { label: 'Tenang & Disiplin', type: 'positive' },
+  { label: 'Percaya Diri (Terukur)', type: 'positive' },
+  { label: 'Netral / Objektif', type: 'neutral' },
+  { label: 'Ragu-ragu', type: 'warning' },
+  { label: 'FOMO (Takut Tertinggal)', type: 'negative' },
+  { label: 'Revenge Trading (Balas Dendam)', type: 'negative' },
+  { label: 'Serakah / Overconfident', type: 'negative' },
+  { label: 'Cemas / Panik', type: 'negative' }
+];
+
+const formatIDR = (amount) => {
+  if (amount === null || amount === undefined || isNaN(amount)) return 'Rp0';
+  const isNegative = amount < 0;
+  const absVal = Math.abs(Math.round(amount));
+  const formatted = new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0
+  }).format(absVal);
+  return isNegative ? `-${formatted}` : formatted;
+};
+
+const formatCompactIDR = (amount) => {
+  if (amount === null || amount === undefined || isNaN(amount)) return 'Rp0';
+  const isNeg = amount < 0;
+  const abs = Math.abs(amount);
+  let res = '';
+  if (abs >= 1_000_000_000) res = `Rp${(abs / 1_000_000_000).toFixed(1)}M`;
+  else if (abs >= 1_000_000) res = `Rp${(abs / 1_000_000).toFixed(1)}Jt`;
+  else if (abs >= 1_000) res = `Rp${(abs / 1_000).toFixed(0)}rb`;
+  else res = `Rp${abs}`;
+  return isNeg ? `-${res}` : res;
+};
+
+const generateId = () => `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+
+const getTodayDateStr = () => {
+  const now = new Date();
+  const offset = now.getTimezoneOffset();
+  const local = new Date(now.getTime() - offset * 60 * 1000);
+  return local.toISOString().split('T')[0];
+};
+
+const getCurrentDateTimeLocal = () => {
+  const now = new Date();
+  const offset = now.getTimezoneOffset();
+  const local = new Date(now.getTime() - offset * 60 * 1000);
+  return local.toISOString().slice(0, 16);
+};
+
+// Initial Empty State Structure
+const createInitialState = (isDemo = false) => {
+  if (!isDemo) {
+    return {
+      settings: {
+        userName: 'Trader Pemula',
+        initialCapital: 160000,
+        currency: 'IDR',
+        defaultUsdRate: 16000,
+        theme: 'dark'
+      },
+      trades: [],
+      capitalTransactions: [],
+      dailyLogs: {}, // { 'YYYY-MM-DD': { note: '', emotion: '', evaluation: '', noTradeDay: boolean } }
+      targets: [
+        {
+          id: 't-1',
+          title: 'Catat 20 Jurnal Trading Bulan Ini',
+          category: 'Jurnal',
+          targetValue: 20,
+          currentManual: 0,
+          autoTrack: 'total_trades',
+          unit: 'Jurnal'
+        },
+        {
+          id: 't-2',
+          title: '0 Hari Revenge Trading',
+          category: 'Disiplin',
+          targetValue: 100,
+          currentManual: 80,
+          autoTrack: 'manual',
+          unit: '%'
+        }
+      ]
+    };
+  }
+
+  // Realistic Demo Seed Data for Beginner Trader (Modal Rp160.000 / ~$10)
+  const today = new Date();
+  const daysAgo = (d, hour = 14) => {
+    const dt = new Date(today);
+    dt.setDate(dt.getDate() - d);
+    dt.setHours(hour, 30, 0, 0);
+    const offset = dt.getTimezoneOffset();
+    return new Date(dt.getTime() - offset * 60 * 1000).toISOString().slice(0, 16);
+  };
+
+  const demoTrades = [
+    {
+      id: 'demo-1',
+      dateTime: daysAgo(18, 10),
+      pair: 'XAUUSD',
+      market: 'Gold / Metals',
+      position: 'Buy',
+      result: 'Win',
+      pnl: 24000,
+      entryPrice: '2642.50',
+      exitPrice: '2645.50',
+      strategy: 'Breakout & Retest M15',
+      reason: 'Harga menembus resistance sesi Asia dan melakukan retest valid dengan candle rejection.',
+      emotion: 'Tenang & Disiplin',
+      notes: 'Lot 0.01 micro, risiko terkendali 1.5% modal. TP tercapai sesuai rencana.',
+      screenshot: ''
+    },
+    {
+      id: 'demo-2',
+      dateTime: daysAgo(16, 15),
+      pair: 'EURUSD',
+      market: 'Forex',
+      position: 'Sell',
+      result: 'Loss',
+      pnl: -16000,
+      entryPrice: '1.0850',
+      exitPrice: '1.0866',
+      strategy: 'Supply Zone H1',
+      reason: 'Entry di area supply H1 sebelum rilis berita sesi London.',
+      emotion: 'Ragu-ragu',
+      notes: 'Terkena SL karena volatilitas news. Seharusnya menunggu konfirmasi candle tutup.',
+      screenshot: ''
+    },
+    {
+      id: 'demo-3',
+      dateTime: daysAgo(14, 19),
+      pair: 'XAUUSD',
+      market: 'Gold / Metals',
+      position: 'Buy',
+      result: 'Win',
+      pnl: 32000,
+      entryPrice: '2650.00',
+      exitPrice: '2654.00',
+      strategy: 'Trendline Bounce',
+      reason: 'Uptrend kuat di H1, pantulan ketiga di dynamic support EMA 20.',
+      emotion: 'Percaya Diri (Terukur)',
+      notes: 'Sabar menunggu pullback, rasio Risk:Reward 1:2 terpenuhi.',
+      screenshot: ''
+    },
+    {
+      id: 'demo-4',
+      dateTime: daysAgo(11, 21),
+      pair: 'BTCUSD',
+      market: 'Crypto',
+      position: 'Buy',
+      result: 'Loss',
+      pnl: -28000,
+      entryPrice: '89200',
+      exitPrice: '88500',
+      strategy: 'Impulse Entry',
+      reason: 'Melihat candle hijau besar lalu langsung masuk tanpa menunggu koreksi.',
+      emotion: 'FOMO (Takut Tertinggal)',
+      notes: 'Kesalahan klasik mengejar harga. Langsung tutup chart setelah SL agar tidak revenge.',
+      screenshot: ''
+    },
+    {
+      id: 'demo-5',
+      dateTime: daysAgo(9, 14),
+      pair: 'GBPUSD',
+      market: 'Forex',
+      position: 'Sell',
+      result: 'Break-even',
+      pnl: 0,
+      entryPrice: '1.2940',
+      exitPrice: '1.2940',
+      strategy: 'Double Top M30',
+      reason: 'Konfirmasi neckline break, sudah sempat running profit namun berbalik.',
+      emotion: 'Tenang & Disiplin',
+      notes: 'Geser SL ke titik impas (BEP) saat profit 1R, modal aman.',
+      screenshot: ''
+    },
+    {
+      id: 'demo-6',
+      dateTime: daysAgo(6, 16),
+      pair: 'XAUUSD',
+      market: 'Gold / Metals',
+      position: 'Sell',
+      result: 'Win',
+      pnl: 36000,
+      entryPrice: '2678.00',
+      exitPrice: '2673.50',
+      strategy: 'Liquidity Sweep + BOS',
+      reason: 'High sebelumnya tersapu lalu muncul Break of Structure ke bawah di M15.',
+      emotion: 'Tenang & Disiplin',
+      notes: 'Setup terbaik minggu ini. Eksekusi sangat bersih.',
+      screenshot: ''
+    },
+    {
+      id: 'demo-7',
+      dateTime: daysAgo(3, 20),
+      pair: 'USDJPY',
+      market: 'Forex',
+      position: 'Buy',
+      result: 'Win',
+      pnl: 22000,
+      entryPrice: '153.20',
+      exitPrice: '153.48',
+      strategy: 'Support Flip H1',
+      reason: 'Resistance sebelumnya menjadi support baru pada sesi New York.',
+      emotion: 'Netral / Objektif',
+      notes: 'Konsisten dengan ukuran lot kecil.',
+      screenshot: ''
+    },
+    {
+      id: 'demo-8',
+      dateTime: daysAgo(1, 15),
+      pair: 'XAUUSD',
+      market: 'Gold / Metals',
+      position: 'Buy',
+      result: 'Loss',
+      pnl: -14000,
+      entryPrice: '2665.00',
+      exitPrice: '2663.25',
+      strategy: 'Breakout & Retest M15',
+      reason: 'Fakeout di sesi Eropa awal.',
+      emotion: 'Tenang & Disiplin',
+      notes: 'Loss bagian dari probabilitas, disiplin menggunakan Stop Loss.',
+      screenshot: ''
+    }
+  ];
+
+  const noTradeDate = daysAgo(4, 12).split('T')[0];
+
+  return {
+    settings: {
+      userName: 'Dimas (Mode Demo)',
+      initialCapital: 160000,
+      currency: 'IDR',
+      defaultUsdRate: 16000,
+      theme: 'dark'
+    },
+    trades: demoTrades,
+    capitalTransactions: [
+      {
+        id: 'cap-1',
+        type: 'deposit',
+        date: daysAgo(10, 9).split('T')[0],
+        amountIDR: 80000,
+        usdAmount: 5,
+        usdRate: 16000,
+        note: 'Top up modal mikro $5 untuk menambah ketahanan margin'
+      }
+    ],
+    dailyLogs: {
+      [noTradeDate]: {
+        note: 'Market sideways menjelang data inflasi AS. Memilih tidak membuka posisi.',
+        emotion: 'Tenang & Disiplin',
+        evaluation: 'Berhasil menahan diri dari overtrading saat kondisi market tidak ideal.',
+        noTradeDay: true
+      }
+    },
+    targets: [
+      {
+        id: 'dt-1',
+        title: 'Catat Minimal 15 Jurnal Bulan Ini',
+        category: 'Jurnal',
+        targetValue: 15,
+        currentManual: 0,
+        autoTrack: 'total_trades',
+        unit: 'Jurnal'
+      },
+      {
+        id: 'dt-2',
+        title: 'Disiplin Pasang Stop Loss Setiap Trade',
+        category: 'Disiplin',
+        targetValue: 100,
+        currentManual: 100,
+        autoTrack: 'manual',
+        unit: '%'
+      },
+      {
+        id: 'dt-3',
+        title: 'Kurangi Entry FOMO (< 1x per bulan)',
+        category: 'Evaluasi',
+        targetValue: 100,
+        currentManual: 85,
+        autoTrack: 'manual',
+        unit: '%'
+      }
+    ]
+  };
+};
+
+// Accurate Financial & Performance Engine
+const calculateFinancialMetrics = (data, filterDays = 'all') => {
+  const { settings, trades, capitalTransactions } = data;
+  const initialCapital = Number(settings.initialCapital) || 0;
+
+  // Capital Flows (Never counted as Trading P/L)
+  const totalDeposit = capitalTransactions
+    .filter((c) => c.type === 'deposit')
+    .reduce((acc, c) => acc + (Number(c.amountIDR) || 0), 0);
+
+  const totalWithdrawal = capitalTransactions
+    .filter((c) => c.type === 'withdrawal')
+    .reduce((acc, c) => acc + (Number(c.amountIDR) || 0), 0);
+
+  // Sort all trades chronologically
+  const sortedAllTrades = [...trades].sort(
+    (a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime()
+  );
+
+  // Overall Net P/L (for accurate Current Balance)
+  const allGrossProfit = sortedAllTrades
+    .filter((t) => t.result === 'Win' || Number(t.pnl) > 0)
+    .reduce((acc, t) => acc + Math.abs(Number(t.pnl) || 0), 0);
+
+  const allGrossLoss = sortedAllTrades
+    .filter((t) => t.result === 'Loss' || Number(t.pnl) < 0)
+    .reduce((acc, t) => acc + Math.abs(Number(t.pnl) || 0), 0);
+
+  const allNetTradingPnL = allGrossProfit - allGrossLoss;
+  const currentBalance = initialCapital + totalDeposit - totalWithdrawal + allNetTradingPnL;
+
+  // Filter trades based on period if requested
+  const now = new Date();
+  const filteredTrades = sortedAllTrades.filter((t) => {
+    if (filterDays === 'all') return true;
+    const tradeDate = new Date(t.dateTime);
+    if (filterDays === 'month') {
+      return (
+        tradeDate.getMonth() === now.getMonth() &&
+        tradeDate.getFullYear() === now.getFullYear()
+      );
+    }
+    const daysNum = Number(filterDays);
+    if (!isNaN(daysNum)) {
+      const cutoff = new Date();
+      cutoff.setDate(now.getDate() - daysNum);
+      cutoff.setHours(0, 0, 0, 0);
+      return tradeDate >= cutoff;
+    }
+    return true;
+  });
+
+  // Statistics on Filtered Trades
+  const totalTrades = filteredTrades.length;
+  const winningTradesList = filteredTrades.filter((t) => t.result === 'Win');
+  const losingTradesList = filteredTrades.filter((t) => t.result === 'Loss');
+  const beTradesList = filteredTrades.filter((t) => t.result === 'Break-even');
+
+  const winningTrades = winningTradesList.length;
+  const losingTrades = losingTradesList.length;
+  const breakEvenTrades = beTradesList.length;
+
+  const grossProfit = winningTradesList.reduce(
+    (acc, t) => acc + Math.abs(Number(t.pnl) || 0),
+    0
+  );
+  const grossLoss = losingTradesList.reduce(
+    (acc, t) => acc + Math.abs(Number(t.pnl) || 0),
+    0
+  );
+  const netProfit = grossProfit - grossLoss;
+
+  // Win Rate = Winning Trades / (Winning + Losing) * 100% (Break-even excluded per requirement 17)
+  const decisiveTrades = winningTrades + losingTrades;
+  const winRate = decisiveTrades > 0 ? (winningTrades / decisiveTrades) * 100 : null;
+
+  const avgWin = winningTrades > 0 ? grossProfit / winningTrades : null;
+  const avgLoss = losingTrades > 0 ? grossLoss / losingTrades : null;
+
+  // Profit Factor = Gross Profit / Absolute Gross Loss
+  const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : null;
+
+  const largestWin =
+    winningTrades > 0
+      ? Math.max(...winningTradesList.map((t) => Math.abs(Number(t.pnl) || 0)))
+      : 0;
+  const largestLoss =
+    losingTrades > 0
+      ? Math.max(...losingTradesList.map((t) => Math.abs(Number(t.pnl) || 0)))
+      : 0;
+
+  // Return Percentage relative to base capital (Initial + Deposits)
+  const baseCapital = initialCapital + totalDeposit;
+  const totalReturnPct = baseCapital > 0 ? (allNetTradingPnL / baseCapital) * 100 : 0;
+
+  // Time-based P/L (Today, This Week, This Month) from all trades
+  const todayStr = getTodayDateStr();
+  const startOfWeek = new Date(now);
+  const dayOfWeek = startOfWeek.getDay();
+  const diffToMonday = startOfWeek.getDate() - dayOfWeek + (dayOfWeek === 0 ? -6 : 1);
+  startOfWeek.setDate(diffToMonday);
+  startOfWeek.setHours(0, 0, 0, 0);
+
+  let todayPnL = 0;
+  let weekPnL = 0;
+  let monthPnL = 0;
+
+  sortedAllTrades.forEach((t) => {
+    const dt = new Date(t.dateTime);
+    const dStr = t.dateTime.split('T')[0];
+    const signedPnL =
+      t.result === 'Loss'
+        ? -Math.abs(Number(t.pnl) || 0)
+        : t.result === 'Win'
+        ? Math.abs(Number(t.pnl) || 0)
+        : 0;
+
+    if (dStr === todayStr) todayPnL += signedPnL;
+    if (dt >= startOfWeek) weekPnL += signedPnL;
+    if (dt.getMonth() === now.getMonth() && dt.getFullYear() === now.getFullYear()) {
+      monthPnL += signedPnL;
+    }
+  });
+
+  // Equity Curve & Maximum Drawdown Calculation
+  // Combine initial capital, capital transactions, and trades chronologically
+  const events = [];
+  capitalTransactions.forEach((c) => {
+    events.push({
+      time: new Date(`${c.date}T00:00:00`).getTime(),
+      dateLabel: c.date,
+      type: c.type,
+      deltaBalance: c.type === 'deposit' ? Number(c.amountIDR) : -Number(c.amountIDR),
+      deltaTradingEquity: 0,
+      label: c.type === 'deposit' ? 'Deposit Modal' : 'Withdrawal'
+    });
+  });
+
+  sortedAllTrades.forEach((t, idx) => {
+    const signedPnL =
+      t.result === 'Loss'
+        ? -Math.abs(Number(t.pnl) || 0)
+        : t.result === 'Win'
+        ? Math.abs(Number(t.pnl) || 0)
+        : 0;
+    events.push({
+      time: new Date(t.dateTime).getTime(),
+      dateLabel: t.dateTime.split('T')[0],
+      type: 'trade',
+      deltaBalance: signedPnL,
+      deltaTradingEquity: signedPnL,
+      label: `${t.pair} (${t.result})`
+    });
+  });
+
+  events.sort((a, b) => a.time - b.time);
+
+  let runningBalance = initialCapital;
+  let runningTradingEquity = initialCapital;
+  let peakEquity = initialCapital;
+  let maxDrawdownAmount = 0;
+  let maxDrawdownPct = 0;
+
+  const fullEquityCurve = [
+    {
+      index: 0,
+      date: 'Awal',
+      fullDate: 'Modal Awal',
+      balance: initialCapital,
+      tradingEquity: initialCapital,
+      event: 'Initial Capital'
+    }
+  ];
+
+  events.forEach((ev, idx) => {
+    runningBalance += ev.deltaBalance;
+    runningTradingEquity += ev.deltaTradingEquity;
+
+    if (runningTradingEquity > peakEquity) {
+      peakEquity = runningTradingEquity;
+    }
+    const ddAmount = peakEquity - runningTradingEquity;
+    if (ddAmount > maxDrawdownAmount) {
+      maxDrawdownAmount = ddAmount;
+      maxDrawdownPct = peakEquity > 0 ? (ddAmount / peakEquity) * 100 : 0;
+    }
+
+    const shortDate = ev.dateLabel.slice(5); // MM-DD
+    fullEquityCurve.push({
+      index: idx + 1,
+      date: shortDate,
+      fullDate: ev.dateLabel,
+      balance: runningBalance,
+      tradingEquity: runningTradingEquity,
+      event: ev.label
+    });
+  });
+
+  // Filter equity curve for chart view
+  let chartCurve = fullEquityCurve;
+  if (filterDays !== 'all' && fullEquityCurve.length > 1) {
+    const cutoff = new Date();
+    if (filterDays === 'month') {
+      cutoff.setDate(1);
+    } else {
+      cutoff.setDate(now.getDate() - Number(filterDays));
+    }
+    const cutoffStr = cutoff.toISOString().split('T')[0];
+    const filteredPoints = fullEquityCurve.filter(
+      (pt) => pt.fullDate === 'Modal Awal' || pt.fullDate >= cutoffStr
+    );
+    if (filteredPoints.length > 0) {
+      chartCurve = filteredPoints;
+    }
+  }
+
+  return {
+    initialCapital,
+    currentBalance,
+    totalDeposit,
+    totalWithdrawal,
+    allNetTradingPnL,
+    totalReturnPct,
+    todayPnL,
+    weekPnL,
+    monthPnL,
+    totalTrades,
+    winningTrades,
+    losingTrades,
+    breakEvenTrades,
+    grossProfit,
+    grossLoss,
+    netProfit,
+    winRate,
+    avgWin,
+    avgLoss,
+    profitFactor,
+    largestWin,
+    largestLoss,
+    maxDrawdownAmount,
+    maxDrawdownPct,
+    chartCurve,
+    filteredTrades
+  };
+};
+
+// Objective Automated Evaluation Generator (Requirement 13)
+const generateAutoEvaluations = (data, metrics) => {
+  const { trades } = data;
+  if (!trades || trades.length < 3) {
+    return [
+      {
+        type: 'info',
+        title: 'Belum Ada Cukup Data untuk Evaluasi Mendalam',
+        description:
+          'Catat minimal 3 hingga 5 transaksi trading terlebih dahulu agar sistem dapat menganalisis pola kebiasaan dan performa Anda secara objektif.'
+      }
+    ];
+  }
+
+  const insights = [];
+  const now = new Date();
+  const oneWeekAgo = new Date(now);
+  oneWeekAgo.setDate(now.getDate() - 7);
+  const twoWeeksAgo = new Date(now);
+  twoWeeksAgo.setDate(now.getDate() - 14);
+
+  const thisWeekTrades = trades.filter((t) => new Date(t.dateTime) >= oneWeekAgo);
+  const lastWeekTrades = trades.filter(
+    (t) => new Date(t.dateTime) >= twoWeeksAgo && new Date(t.dateTime) < oneWeekAgo
+  );
+
+  // 1. Frequency comparison
+  if (thisWeekTrades.length > lastWeekTrades.length && lastWeekTrades.length > 0) {
+    insights.push({
+      type: 'neutral',
+      title: 'Frekuensi Trading Meningkat Minggu Ini',
+      description: `Anda mencatat ${thisWeekTrades.length} transaksi minggu ini dibanding ${lastWeekTrades.length} transaksi pada minggu sebelumnya. Pastikan setiap entry tetap sesuai rencana trading.`
+    });
+  }
+
+  // 2. Win rate comparison (This month vs Last month)
+  const thisMonthTrades = trades.filter((t) => {
+    const d = new Date(t.dateTime);
+    return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+  });
+  const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const lastMonthTrades = trades.filter((t) => {
+    const d = new Date(t.dateTime);
+    return (
+      d.getMonth() === lastMonthDate.getMonth() &&
+      d.getFullYear() === lastMonthDate.getFullYear()
+    );
+  });
+
+  const calcWR = (list) => {
+    const w = list.filter((t) => t.result === 'Win').length;
+    const l = list.filter((t) => t.result === 'Loss').length;
+    return w + l > 0 ? (w / (w + l)) * 100 : null;
+  };
+
+  const wrThisMonth = calcWR(thisMonthTrades);
+  const wrLastMonth = calcWR(lastMonthTrades);
+
+  if (wrThisMonth !== null && wrLastMonth !== null) {
+    if (wrThisMonth > wrLastMonth + 2) {
+      insights.push({
+        type: 'positive',
+        title: 'Win Rate Bulan Ini Meningkat',
+        description: `Win rate bulan ini berada di angka ${wrThisMonth.toFixed(1)}%, meningkat dibanding bulan lalu (${wrLastMonth.toFixed(1)}%). Pertahankan konsistensi eksekusi Anda.`
+      });
+    } else if (wrThisMonth < wrLastMonth - 5) {
+      insights.push({
+        type: 'warning',
+        title: 'Penurunan Win Rate Bulan Ini',
+        description: `Win rate bulan ini (${wrThisMonth.toFixed(1)}%) lebih rendah dibanding bulan lalu (${wrLastMonth.toFixed(1)}%). Evaluasi kembali kondisi market dan kriteria entry Anda.`
+      });
+    }
+  }
+
+  // 3. Concentration of losses
+  const losses = trades
+    .filter((t) => t.result === 'Loss')
+    .map((t) => Math.abs(Number(t.pnl) || 0))
+    .sort((a, b) => b - a);
+
+  if (losses.length >= 3 && metrics.grossLoss > 0) {
+    const topTwoLoss = losses[0] + losses[1];
+    const ratio = (topTwoLoss / metrics.grossLoss) * 100;
+    if (ratio >= 65) {
+      insights.push({
+        type: 'warning',
+        title: 'Sebagian Besar Kerugian Berasal dari Sedikit Transaksi',
+        description: `${ratio.toFixed(0)}% dari total kerugian Anda berasal dari 2 transaksi loss terbesar. Membatasi risiko per transaksi secara ketat dapat melindungi modal Anda.`
+      });
+    }
+  }
+
+  // 4. Emotional pattern analysis
+  const negativeEmotionTrades = trades.filter((t) =>
+    ['FOMO (Takut Tertinggal)', 'Revenge Trading (Balas Dendam)', 'Serakah / Overconfident', 'Cemas / Panik'].includes(
+      t.emotion
+    )
+  );
+  if (negativeEmotionTrades.length > 0) {
+    const negLosses = negativeEmotionTrades.filter((t) => t.result === 'Loss').length;
+    insights.push({
+      type: 'warning',
+      title: 'Pola Emosi Memengaruhi Hasil Transaksi',
+      description: `Tercatat ${negativeEmotionTrades.length} transaksi dilakukan dalam kondisi emosi kurang stabil (FOMO/Revenge/Cemas), dengan ${negLosses} di antaranya berakhir Loss.`
+    });
+  } else {
+    insights.push({
+      type: 'positive',
+      title: 'Kontrol Emosi Terjaga dengan Baik',
+      description:
+        'Seluruh jurnal yang tercatat menunjukkan pengambilan keputusan dalam kondisi tenang dan objektif.'
+    });
+  }
+
+  // 5. Risk/Reward balance check
+  if (metrics.avgWin !== null && metrics.avgLoss !== null && metrics.avgLoss > 0) {
+    const rr = metrics.avgWin / metrics.avgLoss;
+    if (rr >= 1.5) {
+      insights.push({
+        type: 'positive',
+        title: 'Rasio Rata-rata Profit vs Loss Sehat',
+        description: `Rata-rata profit Anda (${formatIDR(metrics.avgWin)}) adalah ${rr.toFixed(2)}x lebih besar dibanding rata-rata loss (${formatIDR(metrics.avgLoss)}).`
+      });
+    } else if (rr < 1.0) {
+      insights.push({
+        type: 'warning',
+        title: 'Rata-rata Loss Lebih Besar dari Rata-rata Profit',
+        description: `Rata-rata loss Anda (${formatIDR(metrics.avgLoss)}) melebihi rata-rata profit (${formatIDR(metrics.avgWin)}). Perhatikan penempatan Stop Loss dan Take Profit.`
+      });
+    }
+  }
+
+  return insights;
+};
+
+// ============================================================================
+// 2. MAIN APPLICATION COMPONENT
+// ============================================================================
+
+export default function App() {
+  // Active Mode: 'user' or 'demo'
+  const [mode, setMode] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEY_MODE) || 'user';
+    } catch {
+      return 'user';
+    }
+  });
+
+  // User Data State
+  const [userData, setUserData] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_USER);
+      return saved ? JSON.parse(saved) : createInitialState(false);
+    } catch {
+      return createInitialState(false);
+    }
+  });
+
+  // Demo Data State (Completely isolated from User Data)
+  const [demoData, setDemoData] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_DEMO);
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  // Navigation & Global UI States
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [toastMessage, setToastMessage] = useState(null);
+
+  // Modals State
+  const [isTradeModalOpen, setIsTradeModalOpen] = useState(false);
+  const [editingTrade, setEditingTrade] = useState(null);
+  const [viewingTrade, setViewingTrade] = useState(null);
+  const [isCapitalModalOpen, setIsCapitalModalOpen] = useState(false);
+  const [capitalModalTab, setCapitalModalTab] = useState('deposit'); // 'deposit' | 'withdrawal' | 'initial'
+
+  // Active Dataset based on Mode
+  const activeData = mode === 'demo' && demoData ? demoData : userData;
+  const isDark = activeData.settings?.theme !== 'light';
+
+  const updateActiveData = (updater) => {
+    if (mode === 'demo') {
+      setDemoData((prev) => {
+        const base = prev || createInitialState(true);
+        const next = typeof updater === 'function' ? updater(base) : updater;
+        try {
+          localStorage.setItem(STORAGE_KEY_DEMO, JSON.stringify(next));
+        } catch (e) {
+          console.error('Failed saving demo data:', e);
+        }
+        return next;
+      });
+    } else {
+      setUserData((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        try {
+          localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(next));
+        } catch (e) {
+          console.error('Failed saving user data:', e);
+        }
+        return next;
+      });
+    }
+  };
+
+  // Persist userData & mode changes
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(userData));
+    } catch (e) {
+      console.error(e);
+    }
+  }, [userData]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_MODE, mode);
+    } catch (e) {
+      console.error(e);
+    }
+  }, [mode]);
+
+  const showToast = (msg, type = 'success') => {
+    setToastMessage({ msg, type });
+    setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  // Demo Mode Handlers
+  const handleLoadDemoData = () => {
+    const freshDemo = createInitialState(true);
+    setDemoData(freshDemo);
+    localStorage.setItem(STORAGE_KEY_DEMO, JSON.stringify(freshDemo));
+    setMode('demo');
+    showToast('Data Demo berhasil dimuat (Terpisah dari data pribadi Anda).', 'info');
+  };
+
+  const handleClearDemoData = () => {
+    setDemoData(null);
+    localStorage.removeItem(STORAGE_KEY_DEMO);
+    setMode('user');
+    showToast('Data Demo telah dihapus. Kembali ke akun pribadi Anda.', 'success');
+  };
+
+  // Trade CRUD Handlers
+  const handleSaveTrade = (tradeObj) => {
+    updateActiveData((prev) => {
+      const exists = prev.trades.some((t) => t.id === tradeObj.id);
+      const updatedTrades = exists
+        ? prev.trades.map((t) => (t.id === tradeObj.id ? tradeObj : t))
+        : [tradeObj, ...prev.trades];
+      return { ...prev, trades: updatedTrades };
+    });
+    setIsTradeModalOpen(false);
+    setEditingTrade(null);
+    showToast(
+      editingTrade ? 'Jurnal trading berhasil diperbarui.' : 'Transaksi trading berhasil dicatat!'
+    );
+  };
+
+  const handleDeleteTrade = (id) => {
+    updateActiveData((prev) => ({
+      ...prev,
+      trades: prev.trades.filter((t) => t.id !== id)
+    }));
+    if (viewingTrade?.id === id) setViewingTrade(null);
+    showToast('Jurnal trading telah dihapus.', 'info');
+  };
+
+  // Capital Management Handlers
+  const handleAddCapitalTx = (tx) => {
+    updateActiveData((prev) => ({
+      ...prev,
+      capitalTransactions: [tx, ...prev.capitalTransactions]
+    }));
+    showToast(
+      tx.type === 'deposit'
+        ? `Deposit ${formatIDR(tx.amountIDR)} berhasil dicatat.`
+        : `Withdrawal ${formatIDR(tx.amountIDR)} berhasil dicatat.`
+    );
+  };
+
+  const handleDeleteCapitalTx = (id) => {
+    updateActiveData((prev) => ({
+      ...prev,
+      capitalTransactions: prev.capitalTransactions.filter((c) => c.id !== id)
+    }));
+    showToast('Riwayat transaksi modal dihapus.', 'info');
+  };
+
+  const handleUpdateInitialCapital = (newInitial) => {
+    updateActiveData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        initialCapital: Number(newInitial) || 0
+      }
+    }));
+    showToast('Modal awal (Initial Capital) diperbarui.');
+  };
+
+  // Daily Journal Handler
+  const handleSaveDailyLog = (dateStr, logData) => {
+    updateActiveData((prev) => ({
+      ...prev,
+      dailyLogs: {
+        ...prev.dailyLogs,
+        [dateStr]: logData
+      }
+    }));
+    showToast(`Catatan harian tanggal ${dateStr} tersimpan.`);
+  };
+
+  // Navigation Items
+  const navItems = [
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'journal', label: 'Journal', icon: BookOpen },
+    { id: 'calendar', label: 'Calendar', icon: CalendarIcon },
+    { id: 'analytics', label: 'Analytics', icon: BarChart3 },
+    { id: 'simulation', label: 'Simulation', icon: Calculator },
+    { id: 'settings', label: 'Settings', icon: Settings }
+  ];
+
+  // Overall metrics for global usage
+  const globalMetrics = useMemo(() => calculateFinancialMetrics(activeData, 'all'), [activeData]);
+
+  // Theme Classes
+  const bgMain = isDark ? 'bg-[#111315] text-[#F3F4F6]' : 'bg-[#F4F5F7] text-[#111827]';
+  const bgSidebar = isDark
+    ? 'bg-[#16181D] border-[#262930]'
+    : 'bg-white border-gray-200';
+  const cardBg = isDark
+    ? 'bg-[#1A1D24] border-[#272B34]'
+    : 'bg-white border-gray-200 shadow-sm';
+  const textMuted = isDark ? 'text-[#9CA3AF]' : 'text-gray-500';
+
+  return (
+    <div className={`min-h-screen flex flex-col md:flex-row font-sans transition-colors duration-200 ${bgMain}`}>
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div className="fixed top-4 right-4 z-50 max-w-sm animate-fade-in">
+          <div
+            className={`flex items-center gap-3 px-4 py-3 rounded-xl border shadow-lg ${
+              toastMessage.type === 'error'
+                ? 'bg-rose-950/95 border-rose-800 text-rose-100'
+                : toastMessage.type === 'info'
+                ? 'bg-slate-800/95 border-slate-700 text-slate-100'
+                : 'bg-emerald-950/95 border-emerald-800 text-emerald-100'
+            }`}
+          >
+            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+            <span className="text-sm font-medium">{toastMessage.msg}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Desktop Sidebar */}
+      <aside className={`hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r z-30 ${bgSidebar}`}>
+        {/* Brand Header */}
+        <div className="p-6 border-b border-inherit">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 font-bold text-lg">
+              DK
+            </div>
+            <div>
+              <h1 className="font-bold text-base tracking-tight leading-tight">
+                DK Trading Journal
+              </h1>
+              <p className={`text-[11px] leading-tight mt-0.5 ${textMuted}`}>
+                Personal Discipline Log
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Navigation Links */}
+        <nav className="flex-1 px-3 py-5 space-y-1.5 overflow-y-auto">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setActiveTab(item.id)}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
+                  active
+                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25'
+                    : `${textMuted} hover:bg-white/5 hover:text-current border border-transparent`
+                }`}
+              >
+                <Icon className={`w-4 h-4 ${active ? 'text-emerald-400' : ''}`} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Quick Balance & Mode Card in Sidebar */}
+        <div className="p-4 border-t border-inherit space-y-3">
+          <div className={`p-3.5 rounded-xl border ${isDark ? 'bg-[#121419] border-[#262930]' : 'bg-gray-50 border-gray-200'}`}>
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className={textMuted}>Current Balance</span>
+              <button
+                onClick={() => {
+                  setCapitalModalTab('deposit');
+                  setIsCapitalModalOpen(true);
+                }}
+                className="text-emerald-400 hover:underline font-medium"
+              >
+                + Modal
+              </button>
+            </div>
+            <div className="text-base font-bold tracking-tight">
+              {formatIDR(globalMetrics.currentBalance)}
+            </div>
+          </div>
+
+          {mode === 'demo' ? (
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs">
+              <div className="font-semibold text-amber-400 mb-1">Mode Demo Aktif</div>
+              <p className="text-amber-200/80 text-[11px] mb-2">
+                Data ini terpisah dari jurnal asli Anda.
+              </p>
+              <button
+                onClick={handleClearDemoData}
+                className="w-full py-1.5 px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-medium transition"
+              >
+                Keluar & Hapus Demo
+              </button>
+            </div>
+          ) : (
+            <div className={`text-[11px] px-1 flex items-center gap-1.5 ${textMuted}`}>
+              <ShieldAlert className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>Offline-first • Tersimpan lokal</span>
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 md:pl-64 flex flex-col min-h-screen pb-20 md:pb-6">
+        {/* Top Header Bar */}
+        <header
+          className={`sticky top-0 z-20 backdrop-blur-md border-b px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 ${
+            isDark
+              ? 'bg-[#111315]/85 border-[#262930]'
+              : 'bg-[#F4F5F7]/85 border-gray-200'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="md:hidden w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 font-bold text-sm shrink-0">
+              DK
+            </div>
+            <div className="truncate">
+              <div className="flex items-center gap-2">
+                <h2 className="font-semibold text-base sm:text-lg truncate">
+                  {navItems.find((n) => n.id === activeTab)?.label}
+                </h2>
+                {mode === 'demo' && (
+                  <span className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                    Demo Data
+                  </span>
+                )}
+              </div>
+              <p className={`text-xs truncate hidden sm:block ${textMuted}`}>
+                "Track your trades. Understand your habits. Improve your discipline."
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => {
+                setCapitalModalTab('deposit');
+                setIsCapitalModalOpen(true);
+              }}
+              className={`px-3 py-2 rounded-xl text-xs sm:text-sm font-medium border transition flex items-center gap-1.5 ${
+                isDark
+                  ? 'bg-[#1A1D24] border-[#2C303A] hover:bg-[#232730] text-gray-200'
+                  : 'bg-white border-gray-300 hover:bg-gray-50 text-gray-700'
+              }`}
+              title="Kelola Modal Awal, Deposit & Withdrawal"
+            >
+              <Wallet className="w-4 h-4 text-emerald-400" />
+              <span className="hidden sm:inline">Kelola Modal</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setEditingTrade(null);
+                setIsTradeModalOpen(true);
+              }}
+              className="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-emerald-500 hover:bg-emerald-600 text-slate-950 transition flex items-center gap-1.5 shadow-sm"
+            >
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+              <span>Add Trade</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Demo Mode Banner on Mobile */}
+        {mode === 'demo' && (
+          <div className="md:hidden mx-4 mt-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2 text-xs">
+            <span className="text-amber-300 font-medium">
+              Anda sedang melihat Mode Demo (Terpisah dari data asli).
+            </span>
+            <button
+              onClick={handleClearDemoData}
+              className="px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-200 font-semibold shrink-0"
+            >
+              Hapus Demo
+            </button>
+          </div>
+        )}
+
+        {/* Active Page View */}
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
+          {activeTab === 'dashboard' && (
+            <DashboardView
+              data={activeData}
+              metrics={globalMetrics}
+              isDark={isDark}
+              cardBg={cardBg}
+              textMuted={textMuted}
+              onAddFirstTrade={() => {
+                setEditingTrade(null);
+                setIsTradeModalOpen(true);
+              }}
+              onOpenCapitalModal={(tab = 'deposit') => {
+                setCapitalModalTab(tab);
+                setIsCapitalModalOpen(true);
+              }}
+              onLoadDemo={handleLoadDemoData}
+              mode={mode}
+              onUpdateTargets={(newTargets) =>
+                updateActiveData((prev) => ({ ...prev, targets: newTargets }))
+              }
+              onNavigate={setActiveTab}
+            />
+          )}
+
+          {activeTab === 'journal' && (
+            <JournalView
+              data={activeData}
+              isDark={isDark}
+              cardBg={cardBg}
+              textMuted={textMuted}
+              onAddTrade={() => {
+                setEditingTrade(null);
+                setIsTradeModalOpen(true);
+              }}
+              onEditTrade={(trade) => {
+                setEditingTrade(trade);
+                setIsTradeModalOpen(true);
+              }}
+              onViewTrade={(trade) => setViewingTrade(trade)}
+              onDeleteTrade={handleDeleteTrade}
+              onSaveDailyLog={handleSaveDailyLog}
+            />
+          )}
+
+          {activeTab === 'calendar' && (
+            <CalendarView
+              data={activeData}
+              isDark={isDark}
+              cardBg={cardBg}
+              textMuted={textMuted}
+              onSaveDailyLog={handleSaveDailyLog}
+              onViewTrade={(trade) => setViewingTrade(trade)}
+              onAddTradeForDate={(dateStr) => {
+                setEditingTrade({
+                  dateTime: `${dateStr}T14:00`,
+                  pair: 'XAUUSD',
+                  market: 'Gold / Metals',
+                  position: 'Buy',
+                  result: 'Win',
+                  pnl: '',
+                  entryPrice: '',
+                  exitPrice: '',
+                  strategy: '',
+                  reason: '',
+                  emotion: 'Tenang & Disiplin',
+                  notes: '',
+                  screenshot: ''
+                });
+                setIsTradeModalOpen(true);
+              }}
+            />
+          )}
+
+          {activeTab === 'analytics' && (
+            <AnalyticsView
+              data={activeData}
+              isDark={isDark}
+              cardBg={cardBg}
+              textMuted={textMuted}
+              onAddFirstTrade={() => {
+                setEditingTrade(null);
+                setIsTradeModalOpen(true);
+              }}
+            />
+          )}
+
+          {activeTab === 'simulation' && (
+            <SimulationView
+              initialCapitalDefault={globalMetrics.currentBalance || activeData.settings.initialCapital}
+              isDark={isDark}
+              cardBg={cardBg}
+              textMuted={textMuted}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsView
+              data={activeData}
+              mode={mode}
+              isDark={isDark}
+              cardBg={cardBg}
+              textMuted={textMuted}
+              onUpdateSettings={(newSettings) => {
+                updateActiveData((prev) => ({
+                  ...prev,
+                  settings: { ...prev.settings, ...newSettings }
+                }));
+                showToast('Pengaturan berhasil disimpan.');
+              }}
+              onOpenCapitalModal={(tab) => {
+                setCapitalModalTab(tab);
+                setIsCapitalModalOpen(true);
+              }}
+              onDeleteCapitalTx={handleDeleteCapitalTx}
+              onImportUserData={(importedObj) => {
+                setUserData(importedObj);
+                setMode('user');
+                localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(importedObj));
+                showToast('Backup data berhasil dipulihkan!');
+              }}
+              onResetUserData={() => {
+                const fresh = createInitialState(false);
+                setUserData(fresh);
+                setMode('user');
+                localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(fresh));
+                showToast('Seluruh data jurnal pribadi telah direset.', 'info');
+              }}
+              onLoadDemo={handleLoadDemoData}
+              onClearDemo={handleClearDemoData}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Navigation */}
+      <nav
+        className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t flex items-center justify-around py-1.5 px-1 ${
+          isDark
+            ? 'bg-[#16181D]/95 border-[#262930] backdrop-blur-md'
+            : 'bg-white/95 border-gray-200 backdrop-blur-md'
+        }`}
+      >
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => setActiveTab(item.id)}
+              className={`flex flex-col items-center justify-center py-1.5 px-2 rounded-lg min-w-[52px] transition ${
+                active ? 'text-emerald-400' : textMuted
+              }`}
+            >
+              <Icon className="w-5 h-5 mb-0.5" />
+              <span className="text-[10px] font-medium">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Add / Edit Trade Modal */}
+      {isTradeModalOpen && (
+        <TradeFormModal
+          initialTrade={editingTrade}
+          isDark={isDark}
+          onClose={() => {
+            setIsTradeModalOpen(false);
+            setEditingTrade(null);
+          }}
+          onSave={handleSaveTrade}
+        />
+      )}
+
+      {/* Trade Detail Modal */}
+      {viewingTrade && (
+        <TradeDetailModal
+          trade={viewingTrade}
+          isDark={isDark}
+          onClose={() => setViewingTrade(null)}
+          onEdit={() => {
+            setEditingTrade(viewingTrade);
+            setViewingTrade(null);
+            setIsTradeModalOpen(true);
+          }}
+          onDelete={() => handleDeleteTrade(viewingTrade.id)}
+        />
+      )}
+
+      {/* Capital Management Modal */}
+      {isCapitalModalOpen && (
+        <CapitalManagementModal
+          initialTab={capitalModalTab}
+          settings={activeData.settings}
+          capitalTransactions={activeData.capitalTransactions}
+          metrics={globalMetrics}
+          isDark={isDark}
+          onClose={() => setIsCapitalModalOpen(false)}
+          onUpdateInitial={handleUpdateInitialCapital}
+          onAddTransaction={handleAddCapitalTx}
+          onDeleteTransaction={handleDeleteCapitalTx}
+        />
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// 3. DASHBOARD VIEW
+// ============================================================================
+
+function DashboardView({
+  data,
+  metrics,
+  isDark,
+  cardBg,
+  textMuted,
+  onAddFirstTrade,
+  onOpenCapitalModal,
+  onLoadDemo,
+  mode,
+  onUpdateTargets,
+  onNavigate
+}) {
+  const [chartFilter, setChartFilter] = useState('all');
+  const [newTargetTitle, setNewTargetTitle] = useState('');
+  const [newTargetCat, setNewTargetCat] = useState('Disiplin');
+  const [showAddTarget, setShowAddTarget] = useState(false);
+
+  const filteredMetrics = useMemo(
+    () => calculateFinancialMetrics(data, chartFilter),
+    [data, chartFilter]
+  );
+
+  const evaluations = useMemo(
+    () => generateAutoEvaluations(data, metrics),
+    [data, metrics]
+  );
+
+  const hasTrades = data.trades.length > 0;
+
+  const handleAddTarget = (e) => {
+    e.preventDefault();
+    if (!newTargetTitle.trim()) return;
+    const item = {
+      id: generateId(),
+      title: newTargetTitle.trim(),
+      category: newTargetCat,
+      targetValue: 100,
+      currentManual: 0,
+      autoTrack: 'manual',
+      unit: '%'
+    };
+    onUpdateTargets([...(data.targets || []), item]);
+    setNewTargetTitle('');
+    setShowAddTarget(false);
+  };
+
+  const handleToggleTargetProgress = (id, delta) => {
+    const updated = (data.targets || []).map((t) => {
+      if (t.id !== id) return t;
+      const nextVal = Math.min(t.targetValue, Math.max(0, (t.currentManual || 0) + delta));
+      return { ...t, currentManual: nextVal };
+    });
+    onUpdateTargets(updated);
+  };
+
+  const handleDeleteTarget = (id) => {
+    onUpdateTargets((data.targets || []).filter((t) => t.id !== id));
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Empty State Welcome Banner when no trades yet */}
+      {!hasTrades && (
+        <div className={`p-6 sm:p-8 rounded-2xl border ${cardBg} relative overflow-hidden`}>
+          <div className="max-w-2xl">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-xs font-medium mb-4">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Selamat Datang, {data.settings.userName}</span>
+            </div>
+            <h2 className="text-xl sm:text-2xl font-bold tracking-tight mb-2">
+              Mulai Bangun Kebiasaan Trading yang Terukur
+            </h2>
+            <p className={`text-sm leading-relaxed mb-5 ${textMuted}`}>
+              DK Trading Journal membantu Anda mencatat setiap transaksi secara objektif, memisahkan arus kas modal (deposit/withdrawal) dari hasil trading murni, dan mengevaluasi emosi Anda. Belum ada transaksi yang tercatat saat ini.
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                onClick={onAddFirstTrade}
+                className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-semibold text-sm flex items-center gap-2 transition"
+              >
+                <Plus className="w-4 h-4 stroke-[2.5]" />
+                <span>Add First Trade</span>
+              </button>
+              <button
+                onClick={() => onOpenCapitalModal('initial')}
+                className={`px-4 py-2.5 rounded-xl border text-sm font-medium transition ${
+                  isDark
+                    ? 'border-[#2E333E] hover:bg-white/5'
+                    : 'border-gray-300 hover:bg-gray-50'
+                }`}
+              >
+                Atur Modal Awal ({formatIDR(data.settings.initialCapital)})
+              </button>
+              {mode === 'user' && (
+                <button
+                  onClick={onLoadDemo}
+                  className={`px-4 py-2.5 rounded-xl text-sm font-medium transition ${textMuted} hover:text-emerald-400`}
+                >
+                  Lihat Contoh dengan Load Demo Data →
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* A. ACCOUNT OVERVIEW */}
+      <section>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-sm font-semibold uppercase tracking-wider text-emerald-400">
+            Account Overview
+          </h3>
+          <button
+            onClick={() => onOpenCapitalModal('deposit')}
+            className={`text-xs font-medium hover:text-emerald-400 transition ${textMuted}`}
+          >
+            Kelola Deposit / Withdrawal →
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {/* Current Balance */}
+          <div className={`p-5 rounded-2xl border ${cardBg}`}>
+            <div className="flex items-center justify-between mb-2">
+              <span className={`text-xs font-medium ${textMuted}`}>Current Balance</span>
+              <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400">
+                <Wallet className="w-4 h-4" />
+              </div>
+            </div>
+            <div className="text-2xl font-bold tracking-tight">
+              {formatIDR(metrics.currentBalance)}
+            </div>
+            <p className={`text-xs mt-1.5 ${textMuted}`}>
+              Modal Awal + Deposit - WD + Net P/L
+            </p>
+          </div>
+
+          {/* Total Net Profit/Loss */}
+          <div className={`p-5 rounded-2xl border ${cardBg}`}>
+            <div className="flex items-center justify-between mb-2">
+              <span className={`text-xs font-medium ${textMuted}`}>Total Net Trading P/L</span>
+              <div
+                className={`p-2 rounded-lg ${
+                  metrics.allNetTradingPnL >= 0
+                    ? 'bg-emerald-500/10 text-emerald-400'
+                    : 'bg-rose-500/10 text-rose-400'
+                }`}
+              >
+                {metrics.allNetTradingPnL >= 0 ? (
+                  <TrendingUp className="w-4 h-4" />
+                ) : (
+                  <TrendingDown className="w-4 h-4" />
+                )}
+              </div>
+            </div>
+            <div
+              className={`text-2xl font-bold tracking-tight ${
+                metrics.allNetTradingPnL > 0
+                  ? 'text-emerald-400'
+                  : metrics.allNetTradingPnL < 0
+                  ? 'text-rose-400'
+                  : ''
+              }`}
+            >
+              {metrics.allNetTradingPnL > 0 ? '+' : ''}
+              {formatIDR(metrics.allNetTradingPnL)}
+            </div>
+            <div className="flex items-center gap-2 mt-1.5 text-xs">
+              <span
+                className={`font-medium ${
+                  metrics.totalReturnPct > 0
+                    ? 'text-emerald-400'
+                    : metrics.totalReturnPct < 0
+                    ? 'text-rose-400'
+                    : textMuted
+                }`}
+              >
+                Return: {metrics.totalReturnPct > 0 ? '+' : ''}
+                {metrics.totalReturnPct.toFixed(2)}%
+              </span>
+              <span className={textMuted}>• Murni hasil trading</span>
+            </div>
+          </div>
+
+          {/* Initial Capital & Cashflow */}
+          <div className={`p-5 rounded-2xl border ${cardBg} sm:col-span-2 lg:col-span-1`}>
+            <div className="flex items-center justify-between mb-2">
+              <span className={`text-xs font-medium ${textMuted}`}>Initial Capital</span>
+              <button
+                onClick={() => onOpenCapitalModal('initial')}
+                className="text-xs text-emerald-400 hover:underline font-medium"
+              >
+                Ubah
+              </button>
+            </div>
+            <div className="text-xl font-bold tracking-tight mb-2">
+              {formatIDR(metrics.initialCapital)}
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-inherit text-xs">
+              <div>
+                <span className={`block ${textMuted}`}>Total Deposit</span>
+                <span className="font-semibold text-emerald-400">
+                  +{formatIDR(metrics.totalDeposit)}
+                </span>
+              </div>
+              <div>
+                <span className={`block ${textMuted}`}>Total Withdrawal</span>
+                <span className="font-semibold text-amber-400">
+                  -{formatIDR(metrics.totalWithdrawal)}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* B. PROFIT & LOSS BREAKDOWN */}
+      <section>
+        <h3 className="text-sm font-semibold uppercase tracking-wider text-emerald-400 mb-3">
+          Profit & Loss Summary
+        </h3>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <StatMiniCard
+            label="Total Profit"
+            value={formatIDR(metrics.grossProfit)}
+            valueColor="text-emerald-400"
+            cardBg={cardBg}
+            textMuted={textMuted}
+          />
+          <StatMiniCard
+            label="Total Loss"
+            value={`-${formatIDR(metrics.grossLoss)}`}
+            valueColor={metrics.grossLoss > 0 ? 'text-rose-400' : ''}
+            cardBg={cardBg}
+            textMuted={textMuted}
+          />
+          <StatMiniCard
+            label="Net Profit"
+            value={`${metrics.allNetTradingPnL > 0 ? '+' : ''}${formatIDR(metrics.allNetTradingPnL)}`}
+            valueColor={
+              metrics.allNetTradingPnL > 0
+                ? 'text-emerald-400'
+                : metrics.allNetTradingPnL < 0
+                ? 'text-rose-400'
+                : ''
+            }
+            cardBg={cardBg}
+            textMuted={textMuted}
+          />
+          <StatMiniCard
+            label="Profit Hari Ini"
+            value={`${metrics.todayPnL > 0 ? '+' : ''}${formatIDR(metrics.todayPnL)}`}
+            valueColor={
+              metrics.todayPnL > 0
+                ? 'text-emerald-400'
+                : metrics.todayPnL < 0
+                ? 'text-rose-400'
+                : ''
+            }
+            cardBg={cardBg}
+            textMuted={textMuted}
+          />
+          <StatMiniCard
+            label="Profit Minggu Ini"
+            value={`${metrics.weekPnL > 0 ? '+' : ''}${formatIDR(metrics.weekPnL)}`}
+            valueColor={
+              metrics.weekPnL > 0
+                ? 'text-emerald-400'
+                : metrics.weekPnL < 0
+                ? 'text-rose-400'
+                : ''
+            }
+            cardBg={cardBg}
+            textMuted={textMuted}
+          />
+          <StatMiniCard
+            label="Profit Bulan Ini"
+            value={`${metrics.monthPnL > 0 ? '+' : ''}${formatIDR(metrics.monthPnL)}`}
+            valueColor={
+              metrics.monthPnL > 0
+                ? 'text-emerald-400'
+                : metrics.monthPnL < 0
+                ? 'text-rose-400'
+                : ''
+            }
+            cardBg={cardBg}
+            textMuted={textMuted}
+          />
+        </div>
+      </section>
+
+      {/* C. BALANCE CHART & D. TRADING STATISTICS */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Balance Chart (7 cols) */}
+        <div className={`lg:col-span-7 p-5 rounded-2xl border ${cardBg} flex flex-col`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div>
+              <h3 className="font-semibold text-base">Balance Growth Curve</h3>
+              <p className={`text-xs ${textMuted}`}>
+                Perkembangan saldo berdasarkan riwayat transaksi aktual
+              </p>
+            </div>
+            <div className={`inline-flex p-1 rounded-xl border ${isDark ? 'bg-[#121419] border-[#262930]' : 'bg-gray-100 border-gray-200'}`}>
+              {[
+                { id: '7', label: '7D' },
+                { id: '20', label: '20D' },
+                { id: '30', label: '30D' },
+                { id: 'all', label: 'All Time' }
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  onClick={() => setChartFilter(f.id)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition ${
+                    chartFilter === f.id
+                      ? 'bg-emerald-500 text-slate-950 font-semibold'
+                      : textMuted
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 min-h-[260px] w-full">
+            {data.trades.length === 0 && data.capitalTransactions.length === 0 ? (
+              <div className="h-[260px] rounded-xl border border-dashed border-gray-700/60 flex flex-col items-center justify-center text-center p-6">
+                <Activity className={`w-8 h-8 mb-2 ${textMuted}`} />
+                <p className="text-sm font-medium mb-1">Grafik Saldo Belum Tersedia</p>
+                <p className={`text-xs max-w-xs mb-3 ${textMuted}`}>
+                  Mulai catat transaksi pertama Anda untuk melihat kurva pertumbuhan modal secara otomatis.
+                </p>
+                <button
+                  onClick={onAddFirstTrade}
+                  className="px-3.5 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-xs font-semibold hover:bg-emerald-500/25 transition"
+                >
+                  + Catat Transaksi
+                </button>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={260}>
+                <AreaChart
+                  data={filteredMetrics.chartCurve}
+                  margin={{ top: 10, right: 10, left: 0, bottom: 0 }}
+                >
+                  <defs>
+                    <linearGradient id="balanceGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10B981" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#10B981" stopOpacity={0.0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke={isDark ? '#262930' : '#E5E7EB'}
+                    vertical={false}
+                  />
+                  <XAxis
+                    dataKey="date"
+                    tick={{ fill: isDark ? '#9CA3AF' : '#6B7280', fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tickFormatter={(v) => formatCompactIDR(v)}
+                    tick={{ fill: isDark ? '#9CA3AF' : '#6B7280', fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={65}
+                    domain={['auto', 'auto']}
+                  />
+                  <RechartsTooltip
+                    contentStyle={{
+                      backgroundColor: isDark ? '#16181D' : '#FFFFFF',
+                      borderColor: isDark ? '#2E333E' : '#E5E7EB',
+                      borderRadius: '12px',
+                      fontSize: '12px'
+                    }}
+                    formatter={(val, name) => [
+                      formatIDR(val),
+                      name === 'balance' ? 'Saldo Total' : 'Ekuitas Trading'
+                    ]}
+                    labelFormatter={(label, payload) => {
+                      if (payload && payload[0]) {
+                        return `${payload[0].payload.fullDate} • ${payload[0].payload.event}`;
+                      }
+                      return label;
+                    }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="balance"
+                    stroke="#10B981"
+                    strokeWidth={2.5}
+                    fillOpacity={1}
+                    fill="url(#balanceGrad)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </div>
+
+        {/* Trading Statistics (5 cols) */}
+        <div className={`lg:col-span-5 p-5 rounded-2xl border ${cardBg}`}>
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h3 className="font-semibold text-base">Trading Statistics</h3>
+              <p className={`text-xs ${textMuted}`}>
+                Metrik performa objektif (All Time)
+              </p>
+            </div>
+            <button
+              onClick={() => onNavigate('analytics')}
+              className="text-xs text-emerald-400 hover:underline font-medium"
+            >
+              Detail →
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 text-sm">
+            <div className={`p-3 rounded-xl ${isDark ? 'bg-[#13151B]' : 'bg-gray-50'}`}>
+              <span className={`text-xs block ${textMuted}`}>Total Trades</span>
+              <span className="font-bold text-base">{metrics.totalTrades}</span>
+            </div>
+            <div className={`p-3 rounded-xl ${isDark ? 'bg-[#13151B]' : 'bg-gray-50'}`}>
+              <span className={`text-xs block ${textMuted}`}>Win Rate</span>
+              <span className="font-bold text-base text-emerald-400">
+                {metrics.winRate !== null ? `${metrics.winRate.toFixed(1)}%` : 'N/A'}
+              </span>
+            </div>
+            <div className={`p-3 rounded-xl ${isDark ? 'bg-[#13151B]' : 'bg-gray-50'}`}>
+              <span className={`text-xs block ${textMuted}`}>W / L / BE</span>
+              <span className="font-semibold text-sm">
+                <span className="text-emerald-400">{metrics.winningTrades}W</span> /{' '}
+                <span className="text-rose-400">{metrics.losingTrades}L</span> /{' '}
+                <span className={textMuted}>{metrics.breakEvenTrades}BE</span>
+              </span>
+            </div>
+            <div className={`p-3 rounded-xl ${isDark ? 'bg-[#13151B]' : 'bg-gray-50'}`}>
+              <span className={`text-xs block ${textMuted}`}>Profit Factor</span>
+              <span className="font-bold text-base">
+                {metrics.profitFactor !== null ? metrics.profitFactor.toFixed(2) : 'N/A'}
+              </span>
+            </div>
+            <div className={`p-3 rounded-xl ${isDark ? 'bg-[#13151B]' : 'bg-gray-50'}`}>
+              <span className={`text-xs block ${textMuted}`}>Average Win</span>
+              <span className="font-semibold text-sm text-emerald-400">
+                {metrics.avgWin !== null ? formatIDR(metrics.avgWin) : 'N/A'}
+              </span>
+            </div>
+            <div className={`p-3 rounded-xl ${isDark ? 'bg-[#13151B]' : 'bg-gray-50'}`}>
+              <span className={`text-xs block ${textMuted}`}>Average Loss</span>
+              <span className="font-semibold text-sm text-rose-400">
+                {metrics.avgLoss !== null ? `-${formatIDR(metrics.avgLoss)}` : 'N/A'}
+              </span>
+            </div>
+            <div className={`col-span-2 p-3 rounded-xl ${isDark ? 'bg-[#13151B]' : 'bg-gray-50'} flex items-center justify-between`}>
+              <div>
+                <span className={`text-xs block ${textMuted}`}>Maximum Drawdown</span>
+                <span className="font-semibold text-sm text-rose-400">
+                  {metrics.maxDrawdownAmount > 0
+                    ? `-${formatIDR(metrics.maxDrawdownAmount)} (-${metrics.maxDrawdownPct.toFixed(1)}%)`
+                    : 'Rp0 (0%)'}
+                </span>
+              </div>
+              <span className={`text-[11px] ${textMuted}`}>Dari Peak Equity</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* E. EVALUASI OTOMATIS & TARGET TRACKER */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Automated Evaluation (6 cols) */}
+        <div className={`lg:col-span-6 p-5 rounded-2xl border ${cardBg}`}>
+          <div className="flex items-center gap-2 mb-4">
+            <Brain className="w-5 h-5 text-emerald-400" />
+            <div>
+              <h3 className="font-semibold text-base">Evaluasi Otomatis Berbasis Data</h3>
+              <p className={`text-xs ${textMuted}`}>
+                Analisis objektif dari kebiasaan dan jurnal Anda
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {evaluations.map((ev, idx) => (
+              <div
+                key={idx}
+                className={`p-3.5 rounded-xl border ${
+                  ev.type === 'positive'
+                    ? 'bg-emerald-500/5 border-emerald-500/20'
+                    : ev.type === 'warning'
+                    ? 'bg-rose-500/5 border-rose-500/20'
+                    : isDark
+                    ? 'bg-[#13151B] border-[#262930]'
+                    : 'bg-gray-50 border-gray-200'
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
+                  {ev.type === 'positive' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  ) : ev.type === 'warning' ? (
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <Info className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                  )}
+                  <div>
+                    <h4 className="text-sm font-semibold mb-0.5">{ev.title}</h4>
+                    <p className={`text-xs leading-relaxed ${textMuted}`}>{ev.description}</p>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Optional Target Tracker (6 cols) */}
+        <div className={`lg:col-span-6 p-5 rounded-2xl border ${cardBg}`}>
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-2">
+              <Target className="w-5 h-5 text-emerald-400" />
+              <div>
+                <h3 className="font-semibold text-base">Target Tracker (Opsional)</h3>
+                <p className={`text-xs ${textMuted}`}>
+                  Fokus pada proses, disiplin jurnal, dan evaluasi
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setShowAddTarget(!showAddTarget)}
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-400 text-xs font-semibold hover:bg-emerald-500/25 transition"
+            >
+              + Target
+            </button>
+          </div>
+
+          {showAddTarget && (
+            <form onSubmit={handleAddTarget} className="mb-4 p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 space-y-2.5">
+              <input
+                type="text"
+                placeholder="Contoh: Tidak entry tanpa Stop Loss..."
+                value={newTargetTitle}
+                onChange={(e) => setNewTargetTitle(e.target.value)}
+                className={`w-full px-3 py-2 rounded-lg text-xs border outline-none ${
+                  isDark
+                    ? 'bg-[#121419] border-[#2C303A] text-white'
+                    : 'bg-white border-gray-300 text-gray-900'
+                }`}
+                required
+              />
+              <div className="flex items-center justify-between gap-2">
+                <select
+                  value={newTargetCat}
+                  onChange={(e) => setNewTargetCat(e.target.value)}
+                  className={`px-3 py-1.5 rounded-lg text-xs border outline-none ${
+                    isDark
+                      ? 'bg-[#121419] border-[#2C303A] text-white'
+                      : 'bg-white border-gray-300 text-gray-900'
+                  }`}
+                >
+                  <option value="Disiplin">Target Disiplin</option>
+                  <option value="Jurnal">Target Jumlah Jurnal</option>
+                  <option value="Evaluasi">Target Evaluasi</option>
+                  <option value="Kurangi Kesalahan">Kurangi Kesalahan</option>
+                  <option value="Referensi Bulanan">Referensi Bulanan</option>
+                </select>
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-semibold text-xs"
+                >
+                  Simpan Target
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="space-y-3">
+            {(data.targets || []).length === 0 ? (
+              <p className={`text-xs text-center py-6 ${textMuted}`}>
+                Belum ada target yang dibuat. Target bersifat opsional sebagai pengingat disiplin.
+              </p>
+            ) : (
+              (data.targets || []).map((t) => {
+                const currentVal =
+                  t.autoTrack === 'total_trades' ? data.trades.length : t.currentManual || 0;
+                const pct = Math.min(100, Math.round((currentVal / (t.targetValue || 1)) * 100));
+                return (
+                  <div
+                    key={t.id}
+                    className={`p-3.5 rounded-xl border ${
+                      isDark ? 'bg-[#13151B] border-[#262930]' : 'bg-gray-50 border-gray-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <div>
+                        <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 mr-2">
+                          {t.category}
+                        </span>
+                        <span className="text-sm font-medium">{t.title}</span>
+                      </div>
+                      <button
+                        onClick={() => handleDeleteTarget(t.id)}
+                        className={`p-1 rounded hover:text-rose-400 ${textMuted}`}
+                        title="Hapus target"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-gray-700/30 overflow-hidden mb-1.5">
+                      <div
+                        className="h-full bg-emerald-500 rounded-full transition-all duration-300"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className={textMuted}>
+                        Progress: {currentVal} / {t.targetValue} {t.unit} ({pct}%)
+                      </span>
+                      {t.autoTrack === 'manual' && (
+                        <div className="flex items-center gap-1">
+                          <button
+                            onClick={() => handleToggleTargetProgress(t.id, -10)}
+                            className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10"
+                          >
+                            -10%
+                          </button>
+                          <button
+                            onClick={() => handleToggleTargetProgress(t.id, 10)}
+                            className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
+                          >
+                            +10%
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StatMiniCard({ label, value, valueColor = '', cardBg, textMuted }) {
+  return (
+    <div className={`p-3.5 rounded-xl border ${cardBg}`}>
+      <span className={`text-xs block mb-1 ${textMuted}`}>{label}</span>
+      <span className={`text-sm sm:text-base font-bold tracking-tight block truncate ${valueColor}`}>
+        {value}
+      </span>
+    </div>
+  );
+}
+
+// ============================================================================
+// 4. JOURNAL & DAILY LOG VIEW
+// ============================================================================
+
+function JournalView({
+  data,
+  isDark,
+  cardBg,
+  textMuted,
+  onAddTrade,
+  onEditTrade,
+  onViewTrade,
+  onDeleteTrade,
+  onSaveDailyLog
+}) {
+  const [subTab, setSubTab] = useState('trades'); // 'trades' | 'daily'
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterPair, setFilterPair] = useState('ALL');
+  const [filterResult, setFilterResult] = useState('ALL');
+  const [filterDate, setFilterDate] = useState('');
+
+  // Daily Journal State
+  const [selectedDailyDate, setSelectedDailyDate] = useState(getTodayDateStr());
+  const existingLog = data.dailyLogs[selectedDailyDate] || {
+    note: '',
+    emotion: 'Tenang & Disiplin',
+    evaluation: '',
+    noTradeDay: false
+  };
+  const [dailyForm, setDailyForm] = useState(existingLog);
+
+  useEffect(() => {
+    setDailyForm(
+      data.dailyLogs[selectedDailyDate] || {
+        note: '',
+        emotion: 'Tenang & Disiplin',
+        evaluation: '',
+        noTradeDay: false
+      }
+    );
+  }, [selectedDailyDate, data.dailyLogs]);
+
+  // Unique pairs in user's history
+  const availablePairs = useMemo(() => {
+    const set = new Set([...DEFAULT_PAIRS, ...data.trades.map((t) => t.pair)]);
+    return Array.from(set);
+  }, [data.trades]);
+
+  // Filtered Trades List
+  const filteredTrades = useMemo(() => {
+    return [...data.trades]
+      .sort((a, b) => new Date(b.dateTime).getTime() - new Date(a.dateTime).getTime())
+      .filter((t) => {
+        if (filterPair !== 'ALL' && t.pair !== filterPair) return false;
+        if (filterResult !== 'ALL' && t.result !== filterResult) return false;
+        if (filterDate && !t.dateTime.startsWith(filterDate)) return false;
+        if (searchQuery.trim()) {
+          const q = searchQuery.toLowerCase();
+          const match =
+            t.pair.toLowerCase().includes(q) ||
+            (t.strategy || '').toLowerCase().includes(q) ||
+            (t.notes || '').toLowerCase().includes(q) ||
+            (t.reason || '').toLowerCase().includes(q) ||
+            (t.emotion || '').toLowerCase().includes(q);
+          if (!match) return false;
+        }
+        return true;
+      });
+  }, [data.trades, filterPair, filterResult, filterDate, searchQuery]);
+
+  // Daily Summary Computation for selectedDailyDate
+  const dayTrades = useMemo(
+    () => data.trades.filter((t) => t.dateTime.startsWith(selectedDailyDate)),
+    [data.trades, selectedDailyDate]
+  );
+
+  const dayStats = useMemo(() => {
+    const profit = dayTrades
+      .filter((t) => t.result === 'Win')
+      .reduce((acc, t) => acc + Math.abs(Number(t.pnl) || 0), 0);
+    const loss = dayTrades
+      .filter((t) => t.result === 'Loss')
+      .reduce((acc, t) => acc + Math.abs(Number(t.pnl) || 0), 0);
+    const net = profit - loss;
+    let status = 'No Trade';
+    if (dayTrades.length > 0) {
+      if (net > 0) status = 'Profit Day';
+      else if (net < 0) status = 'Loss Day';
+      else status = 'Break-even';
+    }
+    return { profit, loss, net, count: dayTrades.length, status };
+  }, [dayTrades]);
+
+  const inputStyle = `px-3 py-2 rounded-xl text-sm border outline-none transition ${
+    isDark
+      ? 'bg-[#13151B] border-[#2A2E38] text-white focus:border-emerald-500'
+      : 'bg-white border-gray-300 text-gray-900 focus:border-emerald-500'
+  }`;
+
+  return (
+    <div className="space-y-5">
+      {/* Sub-navigation between Trade Log and Daily Journal */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className={`inline-flex p-1 rounded-xl border ${isDark ? 'bg-[#16181D] border-[#262930]' : 'bg-white border-gray-200'}`}>
+          <button
+            onClick={() => setSubTab('trades')}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+              subTab === 'trades'
+                ? 'bg-emerald-500 text-slate-950 font-semibold'
+                : textMuted
+            }`}
+          >
+            Trade Log ({data.trades.length})
+          </button>
+          <button
+            onClick={() => setSubTab('daily')}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+              subTab === 'daily'
+                ? 'bg-emerald-500 text-slate-950 font-semibold'
+                : textMuted
+            }`}
+          >
+            Daily Journal & Evaluasi Harian
+          </button>
+        </div>
+
+        <button
+          onClick={onAddTrade}
+          className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-semibold text-sm flex items-center gap-1.5 transition"
+        >
+          <Plus className="w-4 h-4 stroke-[2.5]" />
+          <span>Add Trade</span>
+        </button>
+      </div>
+
+      {subTab === 'trades' ? (
+        <>
+          {/* Search & Filters */}
+          <div className={`p-4 rounded-2xl border ${cardBg} grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3`}>
+            <div className="relative">
+              <Search className={`w-4 h-4 absolute left-3 top-3 ${textMuted}`} />
+              <input
+                type="text"
+                placeholder="Cari pair, strategi, emosi..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className={`w-full pl-9 pr-3 py-2 rounded-xl text-sm border outline-none ${
+                  isDark
+                    ? 'bg-[#13151B] border-[#2A2E38] text-white'
+                    : 'bg-gray-50 border-gray-300 text-gray-900'
+                }`}
+              />
+            </div>
+
+            <select
+              value={filterPair}
+              onChange={(e) => setFilterPair(e.target.value)}
+              className={inputStyle}
+            >
+              <option value="ALL">Semua Pair</option>
+              {availablePairs.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={filterResult}
+              onChange={(e) => setFilterResult(e.target.value)}
+              className={inputStyle}
+            >
+              <option value="ALL">Semua Hasil (Win/Loss/BE)</option>
+              <option value="Win">Win</option>
+              <option value="Loss">Loss</option>
+              <option value="Break-even">Break-even</option>
+            </select>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                value={filterDate}
+                onChange={(e) => setFilterDate(e.target.value)}
+                className={`flex-1 ${inputStyle}`}
+              />
+              {(filterPair !== 'ALL' || filterResult !== 'ALL' || filterDate || searchQuery) && (
+                <button
+                  onClick={() => {
+                    setFilterPair('ALL');
+                    setFilterResult('ALL');
+                    setFilterDate('');
+                    setSearchQuery('');
+                  }}
+                  className="px-2.5 py-2 rounded-xl text-xs bg-rose-500/15 text-rose-400 hover:bg-rose-500/25"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Trades List */}
+          {filteredTrades.length === 0 ? (
+            <div className={`p-10 rounded-2xl border ${cardBg} text-center`}>
+              <BookOpen className={`w-10 h-10 mx-auto mb-3 ${textMuted}`} />
+              <h4 className="font-semibold text-base mb-1">
+                {data.trades.length === 0
+                  ? 'Belum Ada Transaksi Tercatat'
+                  : 'Tidak Ada Jurnal yang Cocok dengan Filter'}
+              </h4>
+              <p className={`text-xs max-w-md mx-auto mb-4 ${textMuted}`}>
+                {data.trades.length === 0
+                  ? 'Catat setiap eksekusi trading Anda lengkap dengan alasan entry dan kondisi emosi untuk membangun evaluasi yang akurat.'
+                  : 'Coba ubah kata kunci pencarian atau reset filter tanggal dan pair.'}
+              </p>
+              {data.trades.length === 0 && (
+                <button
+                  onClick={onAddTrade}
+                  className="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-sm"
+                >
+                  + Add First Trade
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredTrades.map((trade) => {
+                const isWin = trade.result === 'Win';
+                const isLoss = trade.result === 'Loss';
+                const signedPnL = isLoss
+                  ? -Math.abs(Number(trade.pnl) || 0)
+                  : isWin
+                  ? Math.abs(Number(trade.pnl) || 0)
+                  : 0;
+
+                return (
+                  <div
+                    key={trade.id}
+                    className={`p-4 rounded-2xl border transition hover:border-emerald-500/40 ${cardBg}`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      {/* Left Info */}
+                      <div className="flex items-start gap-3">
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 ${
+                            isWin
+                              ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                              : isLoss
+                              ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                              : 'bg-slate-500/15 text-slate-300 border border-slate-500/30'
+                          }`}
+                        >
+                          {trade.result === 'Break-even' ? 'BE' : trade.result.toUpperCase()}
+                        </div>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-base">{trade.pair}</span>
+                            <span
+                              className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
+                                trade.position === 'Buy'
+                                  ? 'bg-emerald-500/10 text-emerald-400'
+                                  : 'bg-rose-500/10 text-rose-400'
+                              }`}
+                            >
+                              {trade.position}
+                            </span>
+                            <span className={`text-xs ${textMuted}`}>{trade.market}</span>
+                          </div>
+                          <div className={`text-xs mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 ${textMuted}`}>
+                            <span>{trade.dateTime.replace('T', ' • ')}</span>
+                            {trade.strategy && <span>Strategi: {trade.strategy}</span>}
+                            {trade.emotion && (
+                              <span className="text-amber-400/90">Emosi: {trade.emotion}</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Right P/L & Actions */}
+                      <div className="flex items-center justify-between sm:justify-end gap-4 pt-2 sm:pt-0 border-t sm:border-t-0 border-inherit">
+                        <div className="text-left sm:text-right">
+                          <div
+                            className={`font-bold text-base ${
+                              isWin
+                                ? 'text-emerald-400'
+                                : isLoss
+                                ? 'text-rose-400'
+                                : textMuted
+                            }`}
+                          >
+                            {signedPnL > 0 ? '+' : ''}
+                            {formatIDR(signedPnL)}
+                          </div>
+                          {(trade.entryPrice || trade.exitPrice) && (
+                            <div className={`text-[11px] ${textMuted}`}>
+                              {trade.entryPrice || '-'} → {trade.exitPrice || '-'}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            onClick={() => onViewTrade(trade)}
+                            className={`p-2 rounded-lg hover:bg-white/10 transition ${textMuted}`}
+                            title="Lihat Detail"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => onEditTrade(trade)}
+                            className={`p-2 rounded-lg hover:bg-white/10 transition ${textMuted}`}
+                            title="Edit Jurnal"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => onDeleteTrade(trade.id)}
+                            className={`p-2 rounded-lg hover:bg-rose-500/15 hover:text-rose-400 transition ${textMuted}`}
+                            title="Hapus Jurnal"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      ) : (
+        /* DAILY JOURNAL TAB (Requirement 8) */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Date Selector & Day Performance */}
+          <div className={`lg:col-span-5 p-5 rounded-2xl border ${cardBg} space-y-4`}>
+            <div>
+              <label className={`block text-xs font-medium mb-1.5 ${textMuted}`}>
+                Pilih Tanggal Jurnal Harian
+              </label>
+              <input
+                type="date"
+                value={selectedDailyDate}
+                onChange={(e) => setSelectedDailyDate(e.target.value)}
+                className={`w-full ${inputStyle}`}
+              />
+            </div>
+
+            <div className={`p-4 rounded-xl border ${isDark ? 'bg-[#13151B] border-[#262930]' : 'bg-gray-50 border-gray-200'}`}>
+              <div className="flex items-center justify-between mb-3">
+                <span className="text-xs font-medium">Status Hari Ini</span>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                    dayStats.status === 'Profit Day'
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : dayStats.status === 'Loss Day'
+                      ? 'bg-rose-500/15 text-rose-400'
+                      : dayStats.status === 'Break-even'
+                      ? 'bg-amber-500/15 text-amber-400'
+                      : 'bg-slate-500/15 text-slate-300'
+                  }`}
+                >
+                  {dayStats.status}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <span className={`block ${textMuted}`}>Jumlah Trade</span>
+                  <span className="font-bold text-sm">{dayStats.count} Transaksi</span>
+                </div>
+                <div>
+                  <span className={`block ${textMuted}`}>Net P/L Harian</span>
+                  <span
+                    className={`font-bold text-sm ${
+                      dayStats.net > 0
+                        ? 'text-emerald-400'
+                        : dayStats.net < 0
+                        ? 'text-rose-400'
+                        : ''
+                    }`}
+                  >
+                    {dayStats.net > 0 ? '+' : ''}
+                    {formatIDR(dayStats.net)}
+                  </span>
+                </div>
+                <div>
+                  <span className={`block ${textMuted}`}>Total Profit</span>
+                  <span className="font-semibold text-emerald-400">
+                    {formatIDR(dayStats.profit)}
+                  </span>
+                </div>
+                <div>
+                  <span className={`block ${textMuted}`}>Total Loss</span>
+                  <span className="font-semibold text-rose-400">
+                    -{formatIDR(dayStats.loss)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className={`p-3.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20 text-xs leading-relaxed ${textMuted}`}>
+              <strong className="text-emerald-400 block mb-1">Prinsip Disiplin Harian:</strong>
+              Anda tidak wajib trading setiap hari. Hari tanpa transaksi ("No Trade") karena kondisi market tidak sesuai rencana adalah keputusan yang sangat valid dan layak dicatat.
+            </div>
+          </div>
+
+          {/* Daily Note & Evaluation Form */}
+          <div className={`lg:col-span-7 p-5 rounded-2xl border ${cardBg}`}>
+            <h3 className="font-semibold text-base mb-4">
+              Catatan & Evaluasi Tanggal {selectedDailyDate}
+            </h3>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onSaveDailyLog(selectedDailyDate, dailyForm);
+              }}
+              className="space-y-4"
+            >
+              <div className="flex items-center gap-2.5">
+                <input
+                  id="noTradeCheck"
+                  type="checkbox"
+                  checked={dailyForm.noTradeDay || false}
+                  onChange={(e) =>
+                    setDailyForm({ ...dailyForm, noTradeDay: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-emerald-500 rounded"
+                />
+                <label htmlFor="noTradeCheck" className="text-sm font-medium">
+                  Tandai sebagai "No Trade Day" (Memilih tidak entry hari ini)
+                </label>
+              </div>
+
+              <div>
+                <label className={`block text-xs font-medium mb-1.5 ${textMuted}`}>
+                  Kondisi Emosi & Psikologi Hari Ini
+                </label>
+                <select
+                  value={dailyForm.emotion}
+                  onChange={(e) => setDailyForm({ ...dailyForm, emotion: e.target.value })}
+                  className={`w-full ${inputStyle}`}
+                >
+                  {EMOTIONS.map((em) => (
+                    <option key={em.label} value={em.label}>
+                      {em.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className={`block text-xs font-medium mb-1.5 ${textMuted}`}>
+                  Catatan Harian (Kondisi Market / Aktivitas)
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder="Bagaimana pergerakan market hari ini? Apakah Anda sabar menunggu setup?"
+                  value={dailyForm.note}
+                  onChange={(e) => setDailyForm({ ...dailyForm, note: e.target.value })}
+                  className={`w-full ${inputStyle}`}
+                />
+              </div>
+
+              <div>
+                <label className={`block text-xs font-medium mb-1.5 ${textMuted}`}>
+                  Evaluasi & Pelajaran Hari Ini
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder="Apa yang sudah berjalan baik dan apa yang perlu diperbaiki besok?"
+                  value={dailyForm.evaluation}
+                  onChange={(e) =>
+                    setDailyForm({ ...dailyForm, evaluation: e.target.value })
+                  }
+                  className={`w-full ${inputStyle}`}
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-semibold text-sm transition"
+              >
+                Simpan Jurnal Harian
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// 5. CALENDAR VIEW (Requirement 9)
+// ============================================================================
+
+function CalendarView({
+  data,
+  isDark,
+  cardBg,
+  textMuted,
+  onSaveDailyLog,
+  onViewTrade,
+  onAddTradeForDate
+}) {
+  const [currentMonth, setCurrentMonth] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+  const [selectedDate, setSelectedDate] = useState(getTodayDateStr());
+
+  const year = currentMonth.getFullYear();
+  const month = currentMonth.getMonth();
+
+  const monthNames = [
+    'Januari',
+    'Februari',
+    'Maret',
+    'April',
+    'Mei',
+    'Juni',
+    'Juli',
+    'Agustus',
+    'September',
+    'Oktober',
+    'November',
+    'Desember'
+  ];
+
+  // Build day map for the month
+  const dayDataMap = useMemo(() => {
+    const map = {};
+    data.trades.forEach((t) => {
+      const dStr = t.dateTime.split('T')[0];
+      if (!map[dStr]) map[dStr] = { trades: [], netPnL: 0 };
+      map[dStr].trades.push(t);
+      const signed =
+        t.result === 'Loss'
+          ? -Math.abs(Number(t.pnl) || 0)
+          : t.result === 'Win'
+          ? Math.abs(Number(t.pnl) || 0)
+          : 0;
+      map[dStr].netPnL += signed;
+    });
+
+    Object.entries(data.dailyLogs || {}).forEach(([dStr, log]) => {
+      if (!map[dStr]) map[dStr] = { trades: [], netPnL: 0 };
+      map[dStr].log = log;
+    });
+
+    return map;
+  }, [data.trades, data.dailyLogs]);
+
+  // Generate calendar grid cells
+  const firstDayWeekday = new Date(year, month, 1).getDay(); // 0 = Sun
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+  const cells = [];
+  for (let i = 0; i < firstDayWeekday; i++) {
+    cells.push(null);
+  }
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    cells.push({ day: d, dateStr, info: dayDataMap[dateStr] || null });
+  }
+
+  const selectedInfo = dayDataMap[selectedDate] || { trades: [], netPnL: 0, log: null };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      {/* Monthly Calendar Grid (7 cols) */}
+      <div className={`lg:col-span-7 p-5 rounded-2xl border ${cardBg}`}>
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="font-bold text-lg">
+            {monthNames[month]} {year}
+          </h3>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setCurrentMonth(new Date(year, month - 1, 1))}
+              className={`p-2 rounded-xl border ${isDark ? 'border-[#2A2E38] hover:bg-white/5' : 'border-gray-200 hover:bg-gray-50'}`}
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => {
+                const now = new Date();
+                setCurrentMonth(new Date(now.getFullYear(), now.getMonth(), 1));
+                setSelectedDate(getTodayDateStr());
+              }}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-medium ${isDark ? 'border-[#2A2E38] hover:bg-white/5' : 'border-gray-200 hover:bg-gray-50'}`}
+            >
+              Hari Ini
+            </button>
+            <button
+              onClick={() => setCurrentMonth(new Date(year, month + 1, 1))}
+              className={`p-2 rounded-xl border ${isDark ? 'border-[#2A2E38] hover:bg-white/5' : 'border-gray-200 hover:bg-gray-50'}`}
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Legend */}
+        <div className="flex flex-wrap items-center gap-3 text-[11px] mb-4">
+          <span className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Profit
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-500" /> Loss
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-400" /> Break-even
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-sky-400" /> No Trade Log
+          </span>
+        </div>
+
+        {/* Weekday Headers */}
+        <div className="grid grid-cols-7 gap-1.5 text-center text-xs font-medium mb-2">
+          {['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'].map((w) => (
+            <div key={w} className={textMuted}>
+              {w}
+            </div>
+          ))}
+        </div>
+
+        {/* Days Grid */}
+        <div className="grid grid-cols-7 gap-1.5">
+          {cells.map((cell, idx) => {
+            if (!cell) {
+              return <div key={`empty-${idx}`} className="h-14 sm:h-16 rounded-xl" />;
+            }
+            const isSelected = cell.dateStr === selectedDate;
+            const hasTrades = cell.info?.trades?.length > 0;
+            const hasNoTradeLog = !hasTrades && (cell.info?.log?.noTradeDay || cell.info?.log?.note);
+            const net = cell.info?.netPnL || 0;
+
+            let bgCell = isDark ? 'bg-[#13151B] border-[#252832]' : 'bg-gray-50 border-gray-200';
+            let dotColor = '';
+
+            if (hasTrades) {
+              if (net > 0) {
+                bgCell = 'bg-emerald-500/10 border-emerald-500/35';
+                dotColor = 'bg-emerald-400';
+              } else if (net < 0) {
+                bgCell = 'bg-rose-500/10 border-rose-500/35';
+                dotColor = 'bg-rose-400';
+              } else {
+                bgCell = 'bg-amber-500/10 border-amber-500/35';
+                dotColor = 'bg-amber-400';
+              }
+            } else if (hasNoTradeLog) {
+              bgCell = 'bg-sky-500/10 border-sky-500/30';
+              dotColor = 'bg-sky-400';
+            }
+
+            return (
+              <button
+                key={cell.dateStr}
+                onClick={() => setSelectedDate(cell.dateStr)}
+                className={`h-14 sm:h-16 p-1.5 rounded-xl border flex flex-col justify-between text-left transition ${bgCell} ${
+                  isSelected ? 'ring-2 ring-emerald-400' : 'hover:opacity-90'
+                }`}
+              >
+                <div className="flex items-center justify-between w-full">
+                  <span className="text-xs font-semibold">{cell.day}</span>
+                  {dotColor && <span className={`w-2 h-2 rounded-full ${dotColor}`} />}
+                </div>
+                {hasTrades ? (
+                  <span
+                    className={`text-[10px] font-semibold truncate w-full ${
+                      net > 0
+                        ? 'text-emerald-400'
+                        : net < 0
+                        ? 'text-rose-400'
+                        : 'text-amber-300'
+                    }`}
+                  >
+                    {formatCompactIDR(net)}
+                  </span>
+                ) : hasNoTradeLog ? (
+                  <span className="text-[9px] text-sky-400 truncate w-full">No Trade</span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Selected Date Details (5 cols) */}
+      <div className={`lg:col-span-5 p-5 rounded-2xl border ${cardBg} flex flex-col justify-between`}>
+        <div>
+          <div className="flex items-center justify-between mb-4 pb-3 border-b border-inherit">
+            <div>
+              <span className={`text-xs ${textMuted}`}>Detail Aktivitas Tanggal</span>
+              <h4 className="font-bold text-base">{selectedDate}</h4>
+            </div>
+            <button
+              onClick={() => onAddTradeForDate(selectedDate)}
+              className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-xs flex items-center gap-1"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Tambah Trade</span>
+            </button>
+          </div>
+
+          {selectedInfo.trades.length === 0 ? (
+            <div className="py-6 text-center">
+              <p className={`text-sm font-medium mb-1`}>
+                {selectedInfo.log?.noTradeDay
+                  ? 'Status: No Trade Day (Tercatat)'
+                  : 'Tidak Ada Transaksi pada Tanggal Ini'}
+              </p>
+              <p className={`text-xs mb-4 ${textMuted}`}>
+                {selectedInfo.log?.note
+                  ? selectedInfo.log.note
+                  : 'Anda dapat menambahkan transaksi atau menandai hari ini sebagai No Trade Day.'}
+              </p>
+              {!selectedInfo.log?.noTradeDay && (
+                <button
+                  onClick={() =>
+                    onSaveDailyLog(selectedDate, {
+                      note: 'Tidak ada setup yang memenuhi kriteria rencana trading.',
+                      emotion: 'Tenang & Disiplin',
+                      evaluation: 'Disiplin menunggu peluang terbaik.',
+                      noTradeDay: true
+                    })
+                  }
+                  className="px-3.5 py-2 rounded-xl bg-sky-500/15 text-sky-400 border border-sky-500/30 text-xs font-semibold hover:bg-sky-500/25 transition"
+                >
+                  Tandai Sebagai "No Trade Day"
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between text-xs p-3 rounded-xl bg-white/5">
+                <span>Total {selectedInfo.trades.length} Transaksi</span>
+                <span
+                  className={`font-bold ${
+                    selectedInfo.netPnL > 0
+                      ? 'text-emerald-400'
+                      : selectedInfo.netPnL < 0
+                      ? 'text-rose-400'
+                      : ''
+                  }`}
+                >
+                  Net: {selectedInfo.netPnL > 0 ? '+' : ''}
+                  {formatIDR(selectedInfo.netPnL)}
+                </span>
+              </div>
+
+              {selectedInfo.trades.map((t) => {
+                const signed =
+                  t.result === 'Loss'
+                    ? -Math.abs(Number(t.pnl) || 0)
+                    : t.result === 'Win'
+                    ? Math.abs(Number(t.pnl) || 0)
+                    : 0;
+                return (
+                  <div
+                    key={t.id}
+                    onClick={() => onViewTrade(t)}
+                    className={`p-3 rounded-xl border cursor-pointer hover:border-emerald-500/40 transition flex items-center justify-between ${
+                      isDark ? 'bg-[#13151B] border-[#262930]' : 'bg-gray-50 border-gray-200'
+                    }`}
+                  >
+                    <div>
+                      <div className="font-semibold text-sm">
+                        {t.pair} • <span className="text-xs font-normal">{t.position}</span>
+                      </div>
+                      <div className={`text-xs ${textMuted}`}>
+                        {t.dateTime.split('T')[1]} • {t.emotion}
+                      </div>
+                    </div>
+                    <div
+                      className={`font-bold text-sm ${
+                        t.result === 'Win'
+                          ? 'text-emerald-400'
+                          : t.result === 'Loss'
+                          ? 'text-rose-400'
+                          : textMuted
+                      }`}
+                    >
+                      {signed > 0 ? '+' : ''}
+                      {formatIDR(signed)}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 6. ANALYTICS VIEW (Requirement 10)
+// ============================================================================
+
+function AnalyticsView({ data, isDark, cardBg, textMuted, onAddFirstTrade }) {
+  const [period, setPeriod] = useState('all'); // '7' | '20' | '30' | 'month' | 'all'
+
+  const metrics = useMemo(
+    () => calculateFinancialMetrics(data, period),
+    [data, period]
+  );
+
+  // Daily P/L Aggregation for BarChart
+  const dailyPnLData = useMemo(() => {
+    const map = {};
+    metrics.filteredTrades.forEach((t) => {
+      const d = t.dateTime.split('T')[0].slice(5); // MM-DD
+      const signed =
+        t.result === 'Loss'
+          ? -Math.abs(Number(t.pnl) || 0)
+          : t.result === 'Win'
+          ? Math.abs(Number(t.pnl) || 0)
+          : 0;
+      map[d] = (map[d] || 0) + signed;
+    });
+    return Object.entries(map).map(([date, pnl]) => ({ date, pnl }));
+  }, [metrics.filteredTrades]);
+
+  // Pair Performance Breakdown
+  const pairPerformanceData = useMemo(() => {
+    const map = {};
+    metrics.filteredTrades.forEach((t) => {
+      if (!map[t.pair]) map[t.pair] = { pair: t.pair, pnl: 0, count: 0, wins: 0 };
+      const signed =
+        t.result === 'Loss'
+          ? -Math.abs(Number(t.pnl) || 0)
+          : t.result === 'Win'
+          ? Math.abs(Number(t.pnl) || 0)
+          : 0;
+      map[t.pair].pnl += signed;
+      map[t.pair].count += 1;
+      if (t.result === 'Win') map[t.pair].wins += 1;
+    });
+    return Object.values(map).sort((a, b) => b.pnl - a.pnl);
+  }, [metrics.filteredTrades]);
+
+  // Win vs Loss Distribution Pie Data
+  const pieData = [
+    { name: 'Win', value: metrics.winningTrades, color: '#10B981' },
+    { name: 'Loss', value: metrics.losingTrades, color: '#F43F5E' },
+    { name: 'Break-even', value: metrics.breakEvenTrades, color: '#94A3B8' }
+  ].filter((d) => d.value > 0);
+
+  // Profit vs Loss Comparison Bar
+  const profitVsLossBar = [
+    { name: 'Gross Profit', amount: metrics.grossProfit, fill: '#10B981' },
+    { name: 'Gross Loss', amount: metrics.grossLoss, fill: '#F43F5E' }
+  ];
+
+  if (data.trades.length === 0) {
+    return (
+      <div className={`p-10 rounded-2xl border ${cardBg} text-center`}>
+        <BarChart3 className={`w-10 h-10 mx-auto mb-3 ${textMuted}`} />
+        <h3 className="font-bold text-lg mb-1">Analytics Menunggu Data Jurnal Anda</h3>
+        <p className={`text-sm max-w-md mx-auto mb-5 ${textMuted}`}>
+          Semua statistik, profit factor, drawdown, dan grafik performa akan dihitung secara otomatis setelah Anda mencatat transaksi trading.
+        </p>
+        <button
+          onClick={onAddFirstTrade}
+          className="px-5 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-sm"
+        >
+          + Catat Transaksi Pertama
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="font-bold text-lg">Performance Analytics</h3>
+          <p className={`text-xs ${textMuted}`}>
+            Dihitung murni dari {metrics.totalTrades} transaksi pada periode terpilih
+          </p>
+        </div>
+
+        <div className={`inline-flex flex-wrap p-1 rounded-xl border ${isDark ? 'bg-[#16181D] border-[#262930]' : 'bg-white border-gray-200'}`}>
+          {[
+            { id: '7', label: '7 Hari' },
+            { id: '20', label: '20 Hari' },
+            { id: '30', label: '30 Hari' },
+            { id: 'month', label: 'Bulan Ini' },
+            { id: 'all', label: 'Semua Data' }
+          ].map((f) => (
+            <button
+              key={f.id}
+              onClick={() => setPeriod(f.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                period === f.id
+                  ? 'bg-emerald-500 text-slate-950 font-semibold'
+                  : textMuted
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Complete Metrics Grid */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <StatMiniCard label="Total Trades" value={metrics.totalTrades} cardBg={cardBg} textMuted={textMuted} />
+        <StatMiniCard
+          label="Total Win / Loss / BE"
+          value={`${metrics.winningTrades}W • ${metrics.losingTrades}L • ${metrics.breakEvenTrades}BE`}
+          cardBg={cardBg}
+          textMuted={textMuted}
+        />
+        <StatMiniCard
+          label="Win Rate"
+          value={metrics.winRate !== null ? `${metrics.winRate.toFixed(1)}%` : 'N/A'}
+          valueColor="text-emerald-400"
+          cardBg={cardBg}
+          textMuted={textMuted}
+        />
+        <StatMiniCard
+          label="Profit Factor"
+          value={metrics.profitFactor !== null ? metrics.profitFactor.toFixed(2) : 'N/A'}
+          cardBg={cardBg}
+          textMuted={textMuted}
+        />
+        <StatMiniCard
+          label="Total Return"
+          value={`${metrics.totalReturnPct > 0 ? '+' : ''}${metrics.totalReturnPct.toFixed(2)}%`}
+          valueColor={metrics.totalReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}
+          cardBg={cardBg}
+          textMuted={textMuted}
+        />
+
+        <StatMiniCard
+          label="Gross Profit"
+          value={formatIDR(metrics.grossProfit)}
+          valueColor="text-emerald-400"
+          cardBg={cardBg}
+          textMuted={textMuted}
+        />
+        <StatMiniCard
+          label="Gross Loss"
+          value={`-${formatIDR(metrics.grossLoss)}`}
+          valueColor="text-rose-400"
+          cardBg={cardBg}
+          textMuted={textMuted}
+        />
+        <StatMiniCard
+          label="Net Profit"
+          value={`${metrics.netProfit > 0 ? '+' : ''}${formatIDR(metrics.netProfit)}`}
+          valueColor={metrics.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}
+          cardBg={cardBg}
+          textMuted={textMuted}
+        />
+        <StatMiniCard
+          label="Average Win"
+          value={metrics.avgWin !== null ? formatIDR(metrics.avgWin) : 'N/A'}
+          valueColor="text-emerald-400"
+          cardBg={cardBg}
+          textMuted={textMuted}
+        />
+        <StatMiniCard
+          label="Average Loss"
+          value={metrics.avgLoss !== null ? `-${formatIDR(metrics.avgLoss)}` : 'N/A'}
+          valueColor="text-rose-400"
+          cardBg={cardBg}
+          textMuted={textMuted}
+        />
+
+        <StatMiniCard
+          label="Largest Win"
+          value={formatIDR(metrics.largestWin)}
+          valueColor="text-emerald-400"
+          cardBg={cardBg}
+          textMuted={textMuted}
+        />
+        <StatMiniCard
+          label="Largest Loss"
+          value={`-${formatIDR(metrics.largestLoss)}`}
+          valueColor="text-rose-400"
+          cardBg={cardBg}
+          textMuted={textMuted}
+        />
+        <StatMiniCard
+          label="Max Drawdown (IDR)"
+          value={`-${formatIDR(metrics.maxDrawdownAmount)}`}
+          valueColor="text-rose-400"
+          cardBg={cardBg}
+          textMuted={textMuted}
+        />
+        <StatMiniCard
+          label="Max Drawdown (%)"
+          value={`-${metrics.maxDrawdownPct.toFixed(2)}%`}
+          valueColor="text-rose-400"
+          cardBg={cardBg}
+          textMuted={textMuted}
+        />
+        <StatMiniCard
+          label="Weekly / Monthly P/L"
+          value={`${formatCompactIDR(metrics.weekPnL)} / ${formatCompactIDR(metrics.monthPnL)}`}
+          cardBg={cardBg}
+          textMuted={textMuted}
+        />
+      </div>
+
+      {/* Charts Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Equity Curve */}
+        <div className={`lg:col-span-8 p-5 rounded-2xl border ${cardBg}`}>
+          <h4 className="font-semibold text-base mb-1">Trading Equity Curve</h4>
+          <p className={`text-xs mb-4 ${textMuted}`}>
+            Kurva ekuitas murni dari hasil trading (tanpa distorsi deposit/withdrawal)
+          </p>
+          <div className="h-[260px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={metrics.chartCurve}>
+                <defs>
+                  <linearGradient id="eqGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#10B981" stopOpacity={0.28} />
+                    <stop offset="95%" stopColor="#10B981" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#262930' : '#E5E7EB'} vertical={false} />
+                <XAxis dataKey="date" tick={{ fill: '#9CA3AF', fontSize: 11 }} axisLine={false} tickLine={false} />
+                <YAxis
+                  tickFormatter={(v) => formatCompactIDR(v)}
+                  tick={{ fill: '#9CA3AF', fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={65}
+                  domain={['auto', 'auto']}
+                />
+                <RechartsTooltip
+                  contentStyle={{
+                    backgroundColor: isDark ? '#16181D' : '#FFF',
+                    borderColor: isDark ? '#2E333E' : '#E5E7EB',
+                    borderRadius: '12px',
+                    fontSize: '12px'
+                  }}
+                  formatter={(v) => [formatIDR(v), 'Ekuitas Trading']}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="tradingEquity"
+                  stroke="#10B981"
+                  strokeWidth={2.5}
+                  fill="url(#eqGrad)"
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* Win vs Loss Distribution */}
+        <div className={`lg:col-span-4 p-5 rounded-2xl border ${cardBg}`}>
+          <h4 className="font-semibold text-base mb-1">Win vs Loss Distribution</h4>
+          <p className={`text-xs mb-4 ${textMuted}`}>Proporsi hasil seluruh eksekusi</p>
+          <div className="h-[260px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={pieData}
+                  dataKey="value"
+                  nameKey="name"
+                  cx="50%"
+                  cy="45%"
+                  innerRadius={55}
+                  outerRadius={82}
+                  paddingAngle={4}
+                >
+                  {pieData.map((entry, idx) => (
+                    <Cell key={idx} fill={entry.color} />
+                  ))}
+                </Pie>
+                <RechartsTooltip
+                  contentStyle={{
+                    backgroundColor: isDark ? '#16181D' : '#FFF',
+                    borderColor: isDark ? '#2E333E' : '#E5E7EB',
+                    borderRadius: '12px',
+                    fontSize: '12px'
+                  }}
+                />
+                <Legend verticalAlign="bottom" height={36} />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* Daily P/L Bar Chart */}
+        <div className={`lg:col-span-6 p-5 rounded-2xl border ${cardBg}`}>
+          <h4 className="font-semibold text-base mb-1">Daily P/L Performance</h4>
+          <p className={`text-xs mb-4 ${textMuted}`}>Profit & loss bersih per tanggal aktif</p>
+          <div className="h-[240px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={dailyPnLData}>
+                <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#262930' : '#E5E7EB'} vertical={false} />
+                <XAxis dataKey="date" tick={{ fill: '#9CA3AF', fontSize: 11 }} axisLine={false} tickLine={false} />
+                <YAxis
+                  tickFormatter={(v) => formatCompactIDR(v)}
+                  tick={{ fill: '#9CA3AF', fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={65}
+                />
+                <ReferenceLine y={0} stroke={isDark ? '#374151' : '#D1D5DB'} />
+                <RechartsTooltip
+                  contentStyle={{
+                    backgroundColor: isDark ? '#16181D' : '#FFF',
+                    borderColor: isDark ? '#2E333E' : '#E5E7EB',
+                    borderRadius: '12px',
+                    fontSize: '12px'
+                  }}
+                  formatter={(v) => [formatIDR(v), 'Daily P/L']}
+                />
+                <Bar dataKey="pnl" radius={[6, 6, 0, 0]}>
+                  {dailyPnLData.map((entry, idx) => (
+                    <Cell key={idx} fill={entry.pnl >= 0 ? '#10B981' : '#F43F5E'} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* Gross Profit vs Gross Loss & Pair Breakdown */}
+        <div className={`lg:col-span-6 p-5 rounded-2xl border ${cardBg}`}>
+          <h4 className="font-semibold text-base mb-1">Gross Profit vs Gross Loss</h4>
+          <p className={`text-xs mb-4 ${textMuted}`}>Perbandingan akumulasi profit dan kerugian</p>
+          <div className="h-[150px] mb-4">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={profitVsLossBar} layout="vertical" margin={{ left: 15, right: 20 }}>
+                <XAxis type="number" hide />
+                <YAxis
+                  type="category"
+                  dataKey="name"
+                  tick={{ fill: '#9CA3AF', fontSize: 12 }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={95}
+                />
+                <RechartsTooltip
+                  contentStyle={{
+                    backgroundColor: isDark ? '#16181D' : '#FFF',
+                    borderColor: isDark ? '#2E333E' : '#E5E7EB',
+                    borderRadius: '12px',
+                    fontSize: '12px'
+                  }}
+                  formatter={(v) => [formatIDR(v), 'Total']}
+                />
+                <Bar dataKey="amount" radius={[0, 8, 8, 0]} barSize={24}>
+                  {profitVsLossBar.map((entry, idx) => (
+                    <Cell key={idx} fill={entry.fill} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+
+          <div className="border-t border-inherit pt-3">
+            <h5 className="text-xs font-semibold uppercase tracking-wider mb-2 text-emerald-400">
+              Performa Berdasarkan Pair
+            </h5>
+            <div className="space-y-2 max-h-28 overflow-y-auto pr-1">
+              {pairPerformanceData.map((p) => (
+                <div key={p.pair} className="flex items-center justify-between text-xs">
+                  <span>
+                    <strong>{p.pair}</strong> ({p.count} trades)
+                  </span>
+                  <span
+                    className={`font-semibold ${
+                      p.pnl > 0 ? 'text-emerald-400' : p.pnl < 0 ? 'text-rose-400' : textMuted
+                    }`}
+                  >
+                    {p.pnl > 0 ? '+' : ''}
+                    {formatIDR(p.pnl)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 7. SIMULATION VIEW (Requirement 11)
+// ============================================================================
+
+function SimulationView({ initialCapitalDefault, isDark, cardBg, textMuted }) {
+  const [startCap, setStartCap] = useState(initialCapitalDefault || 160000);
+  const [totalDays, setTotalDays] = useState(20);
+  const [gainPct, setGainPct] = useState(3);
+  const [lossPct, setLossPct] = useState(2);
+  const [profitDays, setProfitDays] = useState(12);
+  const [lossDays, setLossDays] = useState(8);
+
+  // Sync profitDays + lossDays safely within totalDays
+  const handleTotalDaysChange = (val) => {
+    const d = Math.max(1, Math.min(365, Number(val) || 1));
+    setTotalDays(d);
+    const p = Math.round(d * 0.6);
+    setProfitDays(p);
+    setLossDays(d - p);
+  };
+
+  const handleProfitDaysChange = (val) => {
+    const p = Math.max(0, Math.min(totalDays, Number(val) || 0));
+    setProfitDays(p);
+    setLossDays(totalDays - p);
+  };
+
+  const simulationResult = useMemo(() => {
+    const cap = Number(startCap) || 0;
+    const gRate = (Number(gainPct) || 0) / 100;
+    const lRate = (Number(lossPct) || 0) / 100;
+
+    // Build deterministic sequence alternating wins and losses proportionally
+    const sequence = [];
+    let pRem = profitDays;
+    let lRem = lossDays;
+    for (let i = 0; i < totalDays; i++) {
+      if (pRem > 0 && (lRem === 0 || pRem / (pRem + lRem) >= 0.5)) {
+        sequence.push('win');
+        pRem--;
+      } else if (lRem > 0) {
+        sequence.push('loss');
+        lRem--;
+      } else {
+        sequence.push('flat');
+      }
+    }
+
+    let balRealistic = cap;
+    let balOptimistic = cap; // If all active days were gain
+    let balDrawdown = cap; // Worst-case consecutive losses first
+
+    const series = [
+      {
+        day: 'Hari 0',
+        realistic: Math.round(cap),
+        growthOnly: Math.round(cap),
+        drawdownRisk: Math.round(cap)
+      }
+    ];
+
+    // Sort sequence worst-case first for drawdown comparison
+    const worstFirst = [...sequence].sort((a, b) => (a === 'loss' ? -1 : b === 'loss' ? 1 : 0));
+
+    for (let i = 0; i < totalDays; i++) {
+      const step = sequence[i];
+      if (step === 'win') balRealistic *= 1 + gRate;
+      else if (step === 'loss') balRealistic *= Math.max(0, 1 - lRate);
+
+      balOptimistic *= 1 + gRate;
+
+      const wStep = worstFirst[i];
+      if (wStep === 'win') balDrawdown *= 1 + gRate;
+      else if (wStep === 'loss') balDrawdown *= Math.max(0, 1 - lRate);
+
+      series.push({
+        day: `Hari ${i + 1}`,
+        realistic: Math.round(balRealistic),
+        growthOnly: Math.round(balOptimistic),
+        drawdownRisk: Math.round(balDrawdown)
+      });
+    }
+
+    const lowestDrawdown = Math.min(...series.map((s) => s.drawdownRisk));
+    const netChange = balRealistic - cap;
+    const netPct = cap > 0 ? (netChange / cap) * 100 : 0;
+
+    return {
+      series,
+      finalRealistic: Math.round(balRealistic),
+      finalGrowthOnly: Math.round(balOptimistic),
+      lowestDrawdown: Math.round(lowestDrawdown),
+      netChange: Math.round(netChange),
+      netPct
+    };
+  }, [startCap, totalDays, gainPct, lossPct, profitDays, lossDays]);
+
+  const inputStyle = `w-full px-3 py-2 rounded-xl text-sm border outline-none ${
+    isDark
+      ? 'bg-[#13151B] border-[#2A2E38] text-white focus:border-emerald-500'
+      : 'bg-white border-gray-300 text-gray-900 focus:border-emerald-500'
+  }`;
+
+  return (
+    <div className="space-y-6">
+      {/* Mandatory Disclaimer */}
+      <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-3">
+        <AlertCircle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+        <div className="text-xs leading-relaxed">
+          <strong className="text-amber-300 block text-sm mb-0.5">
+            Disclaimer Simulasi Matematis
+          </strong>
+          Simulasi ini merupakan perhitungan matematis hipotetis untuk memahami dampak konsistensi dan manajemen risiko terhadap modal. Hasil simulasi <strong>bukan prediksi</strong> dan <strong>bukan jaminan</strong> hasil trading nyata di pasar finansial.
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Input Parameters (4 cols) */}
+        <div className={`lg:col-span-4 p-5 rounded-2xl border ${cardBg} space-y-4`}>
+          <h3 className="font-semibold text-base">Parameter Simulasi</h3>
+
+          <div>
+            <label className={`block text-xs font-medium mb-1 ${textMuted}`}>
+              Modal Awal Simulasi (IDR)
+            </label>
+            <input
+              type="number"
+              min="1000"
+              step="1000"
+              value={startCap}
+              onChange={(e) => setStartCap(e.target.value)}
+              className={inputStyle}
+            />
+          </div>
+
+          <div>
+            <label className={`block text-xs font-medium mb-1 ${textMuted}`}>
+              Durasi Simulasi (Hari Trading)
+            </label>
+            <input
+              type="number"
+              min="1"
+              max="365"
+              value={totalDays}
+              onChange={(e) => handleTotalDaysChange(e.target.value)}
+              className={inputStyle}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className={`block text-xs font-medium mb-1 ${textMuted}`}>
+                Pertumbuhan / Hari Profit (%)
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                max="100"
+                value={gainPct}
+                onChange={(e) => setGainPct(e.target.value)}
+                className={inputStyle}
+              />
+            </div>
+            <div>
+              <label className={`block text-xs font-medium mb-1 ${textMuted}`}>
+                Kerugian / Hari Loss (%)
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                max="100"
+                value={lossPct}
+                onChange={(e) => setLossPct(e.target.value)}
+                className={inputStyle}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className={`block text-xs font-medium mb-1 ${textMuted}`}>
+                Jumlah Hari Profit
+              </label>
+              <input
+                type="number"
+                min="0"
+                max={totalDays}
+                value={profitDays}
+                onChange={(e) => handleProfitDaysChange(e.target.value)}
+                className={inputStyle}
+              />
+            </div>
+            <div>
+              <label className={`block text-xs font-medium mb-1 ${textMuted}`}>
+                Jumlah Hari Loss
+              </label>
+              <input
+                type="number"
+                min="0"
+                max={totalDays}
+                value={lossDays}
+                readOnly
+                className={`${inputStyle} opacity-75 cursor-not-allowed`}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Simulation Results & Chart (8 cols) */}
+        <div className="lg:col-span-8 space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className={`p-4 rounded-2xl border ${cardBg}`}>
+              <span className={`text-xs block mb-1 ${textMuted}`}>
+                Proyeksi Skenario Campuran
+              </span>
+              <span
+                className={`text-lg font-bold ${
+                  simulationResult.netChange >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                {formatIDR(simulationResult.finalRealistic)}
+              </span>
+              <span className={`text-xs block mt-0.5 ${textMuted}`}>
+                ({simulationResult.netPct > 0 ? '+' : ''}
+                {simulationResult.netPct.toFixed(1)}% dari modal)
+              </span>
+            </div>
+
+            <div className={`p-4 rounded-2xl border ${cardBg}`}>
+              <span className={`text-xs block mb-1 ${textMuted}`}>
+                Titik Terendah (Consecutive Loss)
+              </span>
+              <span className="text-lg font-bold text-rose-400">
+                {formatIDR(simulationResult.lowestDrawdown)}
+              </span>
+              <span className={`text-xs block mt-0.5 ${textMuted}`}>
+                Jika {lossDays} hari loss terjadi beruntun
+              </span>
+            </div>
+
+            <div className={`p-4 rounded-2xl border ${cardBg}`}>
+              <span className={`text-xs block mb-1 ${textMuted}`}>
+                Batas Atas Matematis (100% Win)
+              </span>
+              <span className="text-lg font-bold text-sky-400">
+                {formatIDR(simulationResult.finalGrowthOnly)}
+              </span>
+              <span className={`text-xs block mt-0.5 ${textMuted}`}>
+                Referensi teoretis tanpa loss
+              </span>
+            </div>
+          </div>
+
+          <div className={`p-5 rounded-2xl border ${cardBg}`}>
+            <h4 className="font-semibold text-base mb-1">
+              Perbandingan Skenario Perkembangan Modal
+            </h4>
+            <p className={`text-xs mb-4 ${textMuted}`}>
+              Membandingkan jalur campuran ({profitDays}W / {lossDays}L) dengan risiko drawdown beruntun
+            </p>
+            <div className="h-[280px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={simulationResult.series}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#262930' : '#E5E7EB'} vertical={false} />
+                  <XAxis dataKey="day" tick={{ fill: '#9CA3AF', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis
+                    tickFormatter={(v) => formatCompactIDR(v)}
+                    tick={{ fill: '#9CA3AF', fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={68}
+                    domain={['auto', 'auto']}
+                  />
+                  <RechartsTooltip
+                    contentStyle={{
+                      backgroundColor: isDark ? '#16181D' : '#FFF',
+                      borderColor: isDark ? '#2E333E' : '#E5E7EB',
+                      borderRadius: '12px',
+                      fontSize: '12px'
+                    }}
+                    formatter={(val, name) => {
+                      const label =
+                        name === 'realistic'
+                          ? 'Skenario Campuran'
+                          : name === 'drawdownRisk'
+                          ? 'Skenario Drawdown Awal'
+                          : 'Batas Atas Teoretis';
+                      return [formatIDR(val), label];
+                    }}
+                  />
+                  <Legend />
+                  <Area
+                    type="monotone"
+                    dataKey="realistic"
+                    name="Skenario Campuran"
+                    stroke="#10B981"
+                    fill="#10B981"
+                    fillOpacity={0.18}
+                    strokeWidth={2.5}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="drawdownRisk"
+                    name="Risiko Loss Beruntun"
+                    stroke="#F43F5E"
+                    fill="#F43F5E"
+                    fillOpacity={0.08}
+                    strokeWidth={2}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 8. SETTINGS, EXPORT, IMPORT & BACKUP VIEW (Requirements 14, 15, 16, 19)
+// ============================================================================
+
+function SettingsView({
+  data,
+  mode,
+  isDark,
+  cardBg,
+  textMuted,
+  onUpdateSettings,
+  onOpenCapitalModal,
+  onDeleteCapitalTx,
+  onImportUserData,
+  onResetUserData,
+  onLoadDemo,
+  onClearDemo
+}) {
+  const [userName, setUserName] = useState(data.settings.userName || '');
+  const [initialCapital, setInitialCapital] = useState(data.settings.initialCapital || 160000);
+  const [usdRate, setUsdRate] = useState(data.settings.defaultUsdRate || 16000);
+  const [theme, setTheme] = useState(data.settings.theme || 'dark');
+  const [confirmReset, setConfirmReset] = useState(false);
+  const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    setUserName(data.settings.userName || '');
+    setInitialCapital(data.settings.initialCapital || 160000);
+    setUsdRate(data.settings.defaultUsdRate || 16000);
+    setTheme(data.settings.theme || 'dark');
+  }, [data.settings]);
+
+  const handleSaveGeneral = (e) => {
+    e.preventDefault();
+    onUpdateSettings({
+      userName: userName.trim() || 'Trader Pemula',
+      initialCapital: Number(initialCapital) || 0,
+      defaultUsdRate: Number(usdRate) || 16000,
+      theme
+    });
+  };
+
+  // Real CSV Export (Requirement 15)
+  const handleExportCSV = () => {
+    const headers = [
+      'ID',
+      'DateTime',
+      'Pair',
+      'Market',
+      'Position',
+      'Result',
+      'PnL_IDR',
+      'EntryPrice',
+      'ExitPrice',
+      'Strategy',
+      'Reason',
+      'Emotion',
+      'Notes'
+    ];
+    const escapeCSV = (val) => {
+      const str = String(val ?? '').replace(/"/g, '""');
+      return `"${str}"`;
+    };
+    const rows = data.trades.map((t) => {
+      const signedPnL =
+        t.result === 'Loss'
+          ? -Math.abs(Number(t.pnl) || 0)
+          : t.result === 'Win'
+          ? Math.abs(Number(t.pnl) || 0)
+          : 0;
+      return [
+        t.id,
+        t.dateTime,
+        t.pair,
+        t.market,
+        t.position,
+        t.result,
+        signedPnL,
+        t.entryPrice,
+        t.exitPrice,
+        t.strategy,
+        t.reason,
+        t.emotion,
+        t.notes
+      ]
+        .map(escapeCSV)
+        .join(',');
+    });
+
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `DK_Trading_Journal_${getTodayDateStr()}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Real JSON Full Backup Export
+  const handleExportJSON = () => {
+    const backupPayload = {
+      appName: 'DK Trading Journal',
+      version: '1.0',
+      exportedAt: new Date().toISOString(),
+      data
+    };
+    const blob = new Blob([JSON.stringify(backupPayload, null, 2)], {
+      type: 'application/json'
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `DK_Trading_Journal_Backup_${getTodayDateStr()}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Real JSON Import / Restore Backup
+  const handleFileImport = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const parsed = JSON.parse(event.target.result);
+        const extracted = parsed.data ? parsed.data : parsed;
+        if (!extracted.settings || !Array.isArray(extracted.trades)) {
+          throw new Error('Format file backup tidak valid.');
+        }
+        onImportUserData({
+          settings: extracted.settings,
+          trades: extracted.trades || [],
+          capitalTransactions: extracted.capitalTransactions || [],
+          dailyLogs: extracted.dailyLogs || {},
+          targets: extracted.targets || []
+        });
+      } catch (err) {
+        console.error(err);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const inputStyle = `w-full px-3 py-2.5 rounded-xl text-sm border outline-none ${
+    isDark
+      ? 'bg-[#13151B] border-[#2A2E38] text-white focus:border-emerald-500'
+      : 'bg-white border-gray-300 text-gray-900 focus:border-emerald-500'
+  }`;
+
+  return (
+    <div className="space-y-6 max-w-4xl">
+      {/* Privacy & Local Storage Notice (Requirement 16) */}
+      <div className={`p-4 rounded-2xl border ${cardBg} flex items-start gap-3`}>
+        <ShieldAlert className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+        <div className="text-xs leading-relaxed">
+          <strong className="text-sm block mb-0.5">
+            Privasi & Penyimpanan Lokal (Offline-First)
+          </strong>
+          DK Trading Journal berjalan 100% di browser perangkat Anda tanpa server eksternal dan tanpa mengirim data transaksi ke pihak manapun. Karena data tersimpan secara lokal di browser, <strong>lakukan Export Backup JSON secara berkala</strong> agar data tidak hilang jika cache browser dibersihkan atau Anda berganti perangkat.
+        </div>
+      </div>
+
+      {/* General Profile & Capital Settings */}
+      <form onSubmit={handleSaveGeneral} className={`p-5 rounded-2xl border ${cardBg} space-y-4`}>
+        <h3 className="font-semibold text-base">Profil & Pengaturan Akun</h3>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className={`block text-xs font-medium mb-1.5 ${textMuted}`}>
+              Nama Pengguna
+            </label>
+            <input
+              type="text"
+              value={userName}
+              onChange={(e) => setUserName(e.target.value)}
+              className={inputStyle}
+            />
+          </div>
+
+          <div>
+            <label className={`block text-xs font-medium mb-1.5 ${textMuted}`}>
+              Mata Uang Utama
+            </label>
+            <input
+              type="text"
+              value="IDR (Rupiah Indonesia)"
+              readOnly
+              className={`${inputStyle} opacity-70 cursor-not-allowed`}
+            />
+          </div>
+
+          <div>
+            <label className={`block text-xs font-medium mb-1.5 ${textMuted}`}>
+              Initial Capital (IDR)
+            </label>
+            <input
+              type="number"
+              min="0"
+              value={initialCapital}
+              onChange={(e) => setInitialCapital(e.target.value)}
+              className={inputStyle}
+            />
+          </div>
+
+          <div>
+            <label className={`block text-xs font-medium mb-1.5 ${textMuted}`}>
+              Kurs Referensi USD/IDR
+            </label>
+            <input
+              type="number"
+              min="1000"
+              value={usdRate}
+              onChange={(e) => setUsdRate(e.target.value)}
+              className={inputStyle}
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className={`block text-xs font-medium mb-1.5 ${textMuted}`}>
+            Tema Tampilan
+          </label>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setTheme('dark')}
+              className={`px-4 py-2 rounded-xl border text-xs font-medium flex items-center gap-2 ${
+                theme === 'dark'
+                  ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400'
+                  : 'border-gray-600/40'
+              }`}
+            >
+              <Moon className="w-4 h-4" /> Dark Terminal (Direkomendasikan)
+            </button>
+            <button
+              type="button"
+              onClick={() => setTheme('light')}
+              className={`px-4 py-2 rounded-xl border text-xs font-medium flex items-center gap-2 ${
+                theme === 'light'
+                  ? 'border-emerald-500 bg-emerald-500/15 text-emerald-600'
+                  : 'border-gray-600/40'
+              }`}
+            >
+              <Sun className="w-4 h-4" /> Light Clean
+            </button>
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-semibold text-sm transition"
+        >
+          Simpan Pengaturan
+        </button>
+      </form>
+
+      {/* Capital History Summary */}
+      <div className={`p-5 rounded-2xl border ${cardBg}`}>
+        <div className="flex items-center justify-between mb-3">
+          <div>
+            <h3 className="font-semibold text-base">Riwayat Deposit & Withdrawal</h3>
+            <p className={`text-xs ${textMuted}`}>
+              Terpisah dari statistik profit/loss trading Anda
+            </p>
+          </div>
+          <button
+            onClick={() => onOpenCapitalModal('deposit')}
+            className="px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-400 text-xs font-semibold"
+          >
+            + Catat Deposit / WD
+          </button>
+        </div>
+
+        {data.capitalTransactions.length === 0 ? (
+          <p className={`text-xs py-4 ${textMuted}`}>
+            Belum ada catatan deposit tambahan atau withdrawal.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {data.capitalTransactions.map((tx) => (
+              <div
+                key={tx.id}
+                className={`p-3 rounded-xl border flex items-center justify-between text-xs ${
+                  isDark ? 'bg-[#13151B] border-[#262930]' : 'bg-gray-50 border-gray-200'
+                }`}
+              >
+                <div>
+                  <span
+                    className={`font-semibold uppercase mr-2 ${
+                      tx.type === 'deposit' ? 'text-emerald-400' : 'text-amber-400'
+                    }`}
+                  >
+                    {tx.type}
+                  </span>
+                  <span className={textMuted}>{tx.date}</span>
+                  {tx.usdAmount && (
+                    <span className={`ml-2 ${textMuted}`}>
+                      (${tx.usdAmount} × {formatIDR(tx.usdRate)})
+                    </span>
+                  )}
+                  {tx.note && <p className={`mt-0.5 ${textMuted}`}>{tx.note}</p>}
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="font-bold">
+                    {tx.type === 'deposit' ? '+' : '-'}
+                    {formatIDR(tx.amountIDR)}
+                  </span>
+                  <button
+                    onClick={() => onDeleteCapitalTx(tx.id)}
+                    className="text-rose-400 hover:underline"
+                  >
+                    Hapus
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Export, Import & Backup (Requirement 15) */}
+      <div className={`p-5 rounded-2xl border ${cardBg} space-y-4`}>
+        <div>
+          <h3 className="font-semibold text-base">Export, Import & Backup Data</h3>
+          <p className={`text-xs ${textMuted}`}>
+            Pindahkan jurnal ke perangkat lain atau simpan arsip pribadi Anda
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <button
+            onClick={handleExportCSV}
+            className={`p-3.5 rounded-xl border flex items-center justify-center gap-2 text-sm font-medium transition ${
+              isDark ? 'border-[#2C303A] hover:bg-white/5' : 'border-gray-300 hover:bg-gray-50'
+            }`}
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+            <span>Export Journal (CSV)</span>
+          </button>
+
+          <button
+            onClick={handleExportJSON}
+            className={`p-3.5 rounded-xl border flex items-center justify-center gap-2 text-sm font-medium transition ${
+              isDark ? 'border-[#2C303A] hover:bg-white/5' : 'border-gray-300 hover:bg-gray-50'
+            }`}
+          >
+            <Download className="w-4 h-4 text-sky-400" />
+            <span>Backup Full Data (JSON)</span>
+          </button>
+
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            className={`p-3.5 rounded-xl border flex items-center justify-center gap-2 text-sm font-medium transition ${
+              isDark ? 'border-[#2C303A] hover:bg-white/5' : 'border-gray-300 hover:bg-gray-50'
+            }`}
+          >
+            <Upload className="w-4 h-4 text-amber-400" />
+            <span>Restore / Import JSON</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json"
+            onChange={handleFileImport}
+            className="hidden"
+          />
+        </div>
+      </div>
+
+      {/* Demo Data & Danger Zone */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className={`p-5 rounded-2xl border ${cardBg}`}>
+          <h4 className="font-semibold text-sm mb-1">Mode Simulasi Data (Demo)</h4>
+          <p className={`text-xs mb-3 ${textMuted}`}>
+            Muat contoh data trading pemula untuk eksplorasi fitur tanpa mencampur data pribadi Anda.
+          </p>
+          {mode === 'demo' ? (
+            <button
+              onClick={onClearDemo}
+              className="px-4 py-2 rounded-xl bg-amber-500/20 text-amber-300 text-xs font-semibold"
+            >
+              Hapus Demo Data & Kembali ke Data Asli
+            </button>
+          ) : (
+            <button
+              onClick={onLoadDemo}
+              className="px-4 py-2 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-xs font-semibold"
+            >
+              Load Demo Data
+            </button>
+          )}
+        </div>
+
+        <div className={`p-5 rounded-2xl border border-rose-500/30 ${isDark ? 'bg-rose-950/10' : 'bg-rose-50/50'}`}>
+          <h4 className="font-semibold text-sm text-rose-400 mb-1">Reset Seluruh Data Pribadi</h4>
+          <p className={`text-xs mb-3 ${textMuted}`}>
+            Menghapus permanen seluruh transaksi, catatan harian, dan riwayat modal akun pribadi Anda.
+          </p>
+          {!confirmReset ? (
+            <button
+              onClick={() => setConfirmReset(true)}
+              className="px-4 py-2 rounded-xl bg-rose-500/15 text-rose-400 border border-rose-500/30 text-xs font-semibold hover:bg-rose-500/25"
+            >
+              Reset Data
+            </button>
+          ) : (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => {
+                  onResetUserData();
+                  setConfirmReset(false);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold"
+              >
+                Ya, Hapus Semua
+              </button>
+              <button
+                onClick={() => setConfirmReset(false)}
+                className="px-3 py-2 rounded-xl bg-white/10 text-xs"
+              >
+                Batal
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 9. MODALS: TRADE FORM, TRADE DETAIL, CAPITAL MANAGEMENT
+// ============================================================================
+
+function TradeFormModal({ initialTrade, isDark, onClose, onSave }) {
+  const isDefaultPair = initialTrade
+    ? DEFAULT_PAIRS.includes(initialTrade.pair)
+    : true;
+
+  const [selectedPairOption, setSelectedPairOption] = useState(
+    initialTrade ? (isDefaultPair ? initialTrade.pair : 'CUSTOM') : 'XAUUSD'
+  );
+  const [customPair, setCustomPair] = useState(
+    initialTrade && !isDefaultPair ? initialTrade.pair : ''
+  );
+
+  const [form, setForm] = useState({
+    id: initialTrade?.id || generateId(),
+    dateTime: initialTrade?.dateTime || getCurrentDateTimeLocal(),
+    market: initialTrade?.market || 'Gold / Metals',
+    position: initialTrade?.position || 'Buy',
+    result: initialTrade?.result || 'Win',
+    pnl: initialTrade?.pnl !== undefined ? Math.abs(Number(initialTrade.pnl)) : '',
+    entryPrice: initialTrade?.entryPrice || '',
+    exitPrice: initialTrade?.exitPrice || '',
+    strategy: initialTrade?.strategy || '',
+    reason: initialTrade?.reason || '',
+    emotion: initialTrade?.emotion || 'Tenang & Disiplin',
+    notes: initialTrade?.notes || '',
+    screenshot: initialTrade?.screenshot || ''
+  });
+
+  const handleImageUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 1_500_000) {
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      setForm((prev) => ({ ...prev, screenshot: ev.target.result }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    const finalPair =
+      selectedPairOption === 'CUSTOM'
+        ? customPair.trim().toUpperCase() || 'CUSTOM'
+        : selectedPairOption;
+
+    const numericPnL =
+      form.result === 'Break-even' ? 0 : Math.abs(Number(form.pnl) || 0);
+
+    onSave({
+      ...form,
+      pair: finalPair,
+      pnl: numericPnL
+    });
+  };
+
+  const inputStyle = `w-full px-3 py-2 rounded-xl text-sm border outline-none ${
+    isDark
+      ? 'bg-[#121419] border-[#2A2E38] text-white focus:border-emerald-500'
+      : 'bg-gray-50 border-gray-300 text-gray-900 focus:border-emerald-500'
+  }`;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+      <div
+        className={`w-full max-w-2xl rounded-2xl border p-5 sm:p-6 my-auto max-h-[92vh] overflow-y-auto ${
+          isDark ? 'bg-[#1A1D24] border-[#2C303A] text-white' : 'bg-white border-gray-200 text-gray-900'
+        }`}
+      >
+        <div className="flex items-center justify-between pb-3 mb-4 border-b border-inherit">
+          <h3 className="font-bold text-lg">
+            {initialTrade?.id ? 'Edit Jurnal Trading' : 'Catat Transaksi Trading Baru'}
+          </h3>
+          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-white/10">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs font-medium mb-1 opacity-75">
+                Tanggal & Waktu *
+              </label>
+              <input
+                type="datetime-local"
+                required
+                value={form.dateTime}
+                onChange={(e) => setForm({ ...form, dateTime: e.target.value })}
+                className={inputStyle}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1 opacity-75">Market *</label>
+              <select
+                value={form.market}
+                onChange={(e) => setForm({ ...form, market: e.target.value })}
+                className={inputStyle}
+              >
+                {MARKETS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1 opacity-75">
+                Trading Pair *
+              </label>
+              <select
+                value={selectedPairOption}
+                onChange={(e) => setSelectedPairOption(e.target.value)}
+                className={inputStyle}
+              >
+                {DEFAULT_PAIRS.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+                <option value="CUSTOM">+ Custom Pair...</option>
+              </select>
+              {selectedPairOption === 'CUSTOM' && (
+                <input
+                  type="text"
+                  placeholder="Masukkan nama pair (misal: SOLUSD)"
+                  value={customPair}
+                  onChange={(e) => setCustomPair(e.target.value)}
+                  required
+                  className={`${inputStyle} mt-2`}
+                />
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1 opacity-75">Posisi *</label>
+              <div className="grid grid-cols-2 gap-2">
+                {['Buy', 'Sell'].map((pos) => (
+                  <button
+                    key={pos}
+                    type="button"
+                    onClick={() => setForm({ ...form, position: pos })}
+                    className={`py-2 rounded-xl text-sm font-semibold border transition ${
+                      form.position === pos
+                        ? pos === 'Buy'
+                          ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400'
+                          : 'bg-rose-500/20 border-rose-500 text-rose-400'
+                        : 'border-gray-600/30 opacity-70'
+                    }`}
+                  >
+                    {pos === 'Buy' ? 'Buy / Long' : 'Sell / Short'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1 opacity-75">Hasil Trade *</label>
+              <div className="grid grid-cols-3 gap-1.5">
+                {['Win', 'Loss', 'Break-even'].map((res) => (
+                  <button
+                    key={res}
+                    type="button"
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        result: res,
+                        pnl: res === 'Break-even' ? 0 : form.pnl
+                      })
+                    }
+                    className={`py-2 rounded-xl text-xs font-semibold border transition ${
+                      form.result === res
+                        ? res === 'Win'
+                          ? 'bg-emerald-500 text-slate-950 border-emerald-500'
+                          : res === 'Loss'
+                          ? 'bg-rose-500 text-white border-rose-500'
+                          : 'bg-slate-500 text-white border-slate-500'
+                        : 'border-gray-600/30 opacity-70'
+                    }`}
+                  >
+                    {res}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1 opacity-75">
+                Nominal {form.result === 'Loss' ? 'Kerugian' : 'Profit'} (IDR) *
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                disabled={form.result === 'Break-even'}
+                required={form.result !== 'Break-even'}
+                placeholder="Contoh: 25000"
+                value={form.result === 'Break-even' ? 0 : form.pnl}
+                onChange={(e) => setForm({ ...form, pnl: e.target.value })}
+                className={inputStyle}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1 opacity-75">
+                Entry Price (Opsional)
+              </label>
+              <input
+                type="text"
+                placeholder="Contoh: 2650.50"
+                value={form.entryPrice}
+                onChange={(e) => setForm({ ...form, entryPrice: e.target.value })}
+                className={inputStyle}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1 opacity-75">
+                Exit Price (Opsional)
+              </label>
+              <input
+                type="text"
+                placeholder="Contoh: 2655.00"
+                value={form.exitPrice}
+                onChange={(e) => setForm({ ...form, exitPrice: e.target.value })}
+                className={inputStyle}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1 opacity-75">
+                Strategi / Setup
+              </label>
+              <input
+                type="text"
+                placeholder="Contoh: Breakout & Retest M15"
+                value={form.strategy}
+                onChange={(e) => setForm({ ...form, strategy: e.target.value })}
+                className={inputStyle}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1 opacity-75">
+                Kondisi Emosi Saat Entry
+              </label>
+              <select
+                value={form.emotion}
+                onChange={(e) => setForm({ ...form, emotion: e.target.value })}
+                className={inputStyle}
+              >
+                {EMOTIONS.map((em) => (
+                  <option key={em.label} value={em.label}>
+                    {em.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium mb-1 opacity-75">
+              Alasan Entry (Konfirmasi Teknikal / Fundamental)
+            </label>
+            <textarea
+              rows={2}
+              placeholder="Mengapa Anda membuka posisi ini?"
+              value={form.reason}
+              onChange={(e) => setForm({ ...form, reason: e.target.value })}
+              className={inputStyle}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium mb-1 opacity-75">
+              Catatan Evaluasi Tambahan
+            </label>
+            <textarea
+              rows={2}
+              placeholder="Pelajaran dari transaksi ini (lot size, disiplin SL/TP, dll.)"
+              value={form.notes}
+              onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              className={inputStyle}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium mb-1 opacity-75">
+              Screenshot Chart (Opsional, maks 1.5MB)
+            </label>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={handleImageUpload}
+              className="text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-emerald-500/15 file:text-emerald-400 file:font-semibold"
+            />
+            {form.screenshot && (
+              <div className="mt-2 relative inline-block">
+                <img
+                  src={form.screenshot}
+                  alt="Preview Chart"
+                  className="max-h-32 rounded-xl border border-gray-600/40"
+                />
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, screenshot: '' })}
+                  className="absolute top-1 right-1 p-1 rounded-full bg-black/70 text-white"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-inherit">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl text-sm font-medium opacity-80 hover:opacity-100"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-semibold text-sm"
+            >
+              Simpan Jurnal
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function TradeDetailModal({ trade, isDark, onClose, onEdit, onDelete }) {
+  const isWin = trade.result === 'Win';
+  const isLoss = trade.result === 'Loss';
+  const signedPnL = isLoss
+    ? -Math.abs(Number(trade.pnl) || 0)
+    : isWin
+    ? Math.abs(Number(trade.pnl) || 0)
+    : 0;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+      <div
+        className={`w-full max-w-xl rounded-2xl border p-5 sm:p-6 my-auto max-h-[90vh] overflow-y-auto ${
+          isDark ? 'bg-[#1A1D24] border-[#2C303A] text-white' : 'bg-white border-gray-200 text-gray-900'
+        }`}
+      >
+        <div className="flex items-center justify-between pb-3 mb-4 border-b border-inherit">
+          <div className="flex items-center gap-2.5">
+            <span className="font-bold text-lg">{trade.pair}</span>
+            <span
+              className={`px-2.5 py-0.5 rounded-lg text-xs font-semibold ${
+                isWin
+                  ? 'bg-emerald-500/15 text-emerald-400'
+                  : isLoss
+                  ? 'bg-rose-500/15 text-rose-400'
+                  : 'bg-slate-500/15 text-slate-300'
+              }`}
+            >
+              {trade.result}
+            </span>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-white/10">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="space-y-4 text-sm">
+          <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-white/5">
+            <div>
+              <span className="text-xs opacity-60 block">Hasil P/L</span>
+              <span
+                className={`font-bold text-lg ${
+                  isWin ? 'text-emerald-400' : isLoss ? 'text-rose-400' : ''
+                }`}
+              >
+                {signedPnL > 0 ? '+' : ''}
+                {formatIDR(signedPnL)}
+              </span>
+            </div>
+            <div>
+              <span className="text-xs opacity-60 block">Waktu & Posisi</span>
+              <span className="font-medium block">
+                {trade.position} • {trade.market}
+              </span>
+              <span className="text-xs opacity-70">{trade.dateTime.replace('T', ' ')}</span>
+            </div>
+            <div>
+              <span className="text-xs opacity-60 block">Entry / Exit Price</span>
+              <span className="font-medium">
+                {trade.entryPrice || '-'} → {trade.exitPrice || '-'}
+              </span>
+            </div>
+            <div>
+              <span className="text-xs opacity-60 block">Kondisi Emosi</span>
+              <span className="font-medium text-amber-400">{trade.emotion || '-'}</span>
+            </div>
+          </div>
+
+          {trade.strategy && (
+            <div>
+              <span className="text-xs opacity-60 block mb-1">Strategi / Setup</span>
+              <p className="font-medium">{trade.strategy}</p>
+            </div>
+          )}
+
+          {trade.reason && (
+            <div>
+              <span className="text-xs opacity-60 block mb-1">Alasan Entry</span>
+              <p className="leading-relaxed opacity-90">{trade.reason}</p>
+            </div>
+          )}
+
+          {trade.notes && (
+            <div>
+              <span className="text-xs opacity-60 block mb-1">Catatan Evaluasi</span>
+              <p className="leading-relaxed opacity-90">{trade.notes}</p>
+            </div>
+          )}
+
+          {trade.screenshot && (
+            <div>
+              <span className="text-xs opacity-60 block mb-1.5">Screenshot Chart</span>
+              <img
+                src={trade.screenshot}
+                alt="Trade Chart"
+                className="w-full rounded-xl border border-gray-600/30"
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between pt-4 mt-5 border-t border-inherit">
+          <button
+            onClick={onDelete}
+            className="px-3.5 py-2 rounded-xl bg-rose-500/15 text-rose-400 text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Trash2 className="w-4 h-4" /> Hapus
+          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onEdit}
+              className="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Edit3 className="w-4 h-4" /> Edit Jurnal
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CapitalManagementModal({
+  initialTab = 'deposit',
+  settings,
+  capitalTransactions,
+  metrics,
+  isDark,
+  onClose,
+  onUpdateInitial,
+  onAddTransaction,
+  onDeleteTransaction
+}) {
+  const [tab, setTab] = useState(initialTab);
+  const [initCapInput, setInitCapInput] = useState(settings.initialCapital || 160000);
+
+  // Deposit / Withdrawal state
+  const [useUsdConverter, setUseUsdConverter] = useState(true);
+  const [usdAmount, setUsdAmount] = useState(10);
+  const [usdRate, setUsdRate] = useState(settings.defaultUsdRate || 16000);
+  const [idrDirect, setIdrDirect] = useState(160000);
+  const [txDate, setTxDate] = useState(getTodayDateStr());
+  const [txNote, setTxNote] = useState('');
+
+  const computedIDR = useUsdConverter
+    ? Math.round((Number(usdAmount) || 0) * (Number(usdRate) || 0))
+    : Math.round(Number(idrDirect) || 0);
+
+  const handleSaveTx = (e) => {
+    e.preventDefault();
+    if (computedIDR <= 0) return;
+    onAddTransaction({
+      id: generateId(),
+      type: tab === 'withdrawal' ? 'withdrawal' : 'deposit',
+      date: txDate,
+      amountIDR: computedIDR,
+      usdAmount: useUsdConverter ? Number(usdAmount) : null,
+      usdRate: useUsdConverter ? Number(usdRate) : null,
+      note: txNote.trim()
+    });
+    setTxNote('');
+  };
+
+  const inputStyle = `w-full px-3 py-2 rounded-xl text-sm border outline-none ${
+    isDark
+      ? 'bg-[#121419] border-[#2A2E38] text-white focus:border-emerald-500'
+      : 'bg-gray-50 border-gray-300 text-gray-900 focus:border-emerald-500'
+  }`;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+      <div
+        className={`w-full max-w-xl rounded-2xl border p-5 sm:p-6 my-auto max-h-[92vh] overflow-y-auto ${
+          isDark ? 'bg-[#1A1D24] border-[#2C303A] text-white' : 'bg-white border-gray-200 text-gray-900'
+        }`}
+      >
+        <div className="flex items-center justify-between pb-3 mb-4 border-b border-inherit">
+          <div>
+            <h3 className="font-bold text-lg">Manajemen Modal (IDR)</h3>
+            <p className="text-xs opacity-70">
+              Deposit & withdrawal tidak memengaruhi statistik profit/loss trading
+            </p>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-white/10">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Summary Formula Banner */}
+        <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 mb-4 text-xs">
+          <div className="flex items-center justify-between font-semibold text-sm mb-1">
+            <span>Current Balance:</span>
+            <span className="text-emerald-400">{formatIDR(metrics.currentBalance)}</span>
+          </div>
+          <div className="opacity-80">
+            Initial ({formatIDR(metrics.initialCapital)}) + Deposit ({formatIDR(metrics.totalDeposit)}) - WD ({formatIDR(metrics.totalWithdrawal)}) + Net P/L ({formatIDR(metrics.allNetTradingPnL)})
+          </div>
+        </div>
+
+        {/* Tabs */}
+        <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-black/20 mb-4">
+          {[
+            { id: 'deposit', label: '+ Deposit' },
+            { id: 'withdrawal', label: '- Withdrawal' },
+            { id: 'initial', label: 'Modal Awal' }
+          ].map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={`py-2 rounded-lg text-xs font-semibold transition ${
+                tab === t.id ? 'bg-emerald-500 text-slate-950' : 'opacity-75 hover:opacity-100'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'initial' ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onUpdateInitial(initCapInput);
+            }}
+            className="space-y-4"
+          >
+            <div>
+              <label className="block text-xs font-medium mb-1 opacity-75">
+                Initial Capital / Modal Awal (IDR)
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="1000"
+                value={initCapInput}
+                onChange={(e) => setInitCapInput(e.target.value)}
+                className={inputStyle}
+              />
+              <p className="text-[11px] opacity-65 mt-1">
+                Default onboarding adalah Rp160.000 (setara $10 @ Rp16.000). Ubah sesuai modal awal riil Anda.
+              </p>
+            </div>
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-sm"
+            >
+              Simpan Modal Awal
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleSaveTx} className="space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium">
+                {tab === 'deposit' ? 'Metode Input Deposit:' : 'Metode Input Withdrawal:'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setUseUsdConverter(!useUsdConverter)}
+                className="text-xs text-emerald-400 hover:underline font-medium"
+              >
+                {useUsdConverter ? 'Input Langsung IDR' : 'Gunakan Konversi USD → IDR'}
+              </button>
+            </div>
+
+            {useUsdConverter ? (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium mb-1 opacity-75">
+                    Nominal USD ($)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={usdAmount}
+                    onChange={(e) => setUsdAmount(e.target.value)}
+                    className={inputStyle}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1 opacity-75">
+                    Kurs USD/IDR
+                  </label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="1000"
+                    value={usdRate}
+                    onChange={(e) => setUsdRate(e.target.value)}
+                    className={inputStyle}
+                    required
+                  />
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-medium mb-1 opacity-75">
+                  Nominal Rupiah (IDR)
+                </label>
+                <input
+                  type="number"
+                  min="1000"
+                  step="1000"
+                  value={idrDirect}
+                  onChange={(e) => setIdrDirect(e.target.value)}
+                  className={inputStyle}
+                  required
+                />
+              </div>
+            )}
+
+            <div className="p-3 rounded-xl bg-white/5 flex items-center justify-between text-xs">
+              <span>Nilai Konversi Tercatat:</span>
+              <span className="font-bold text-base text-emerald-400">
+                {formatIDR(computedIDR)}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1 opacity-75">Tanggal</label>
+                <input
+                  type="date"
+                  value={txDate}
+                  onChange={(e) => setTxDate(e.target.value)}
+                  className={inputStyle}
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1 opacity-75">
+                  Catatan (Opsional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Contoh: Deposit via bank lokal"
+                  value={txNote}
+                  onChange={(e) => setTxNote(e.target.value)}
+                  className={inputStyle}
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className={`w-full py-2.5 rounded-xl font-semibold text-sm ${
+                tab === 'deposit'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'bg-amber-500 text-slate-950'
+              }`}
+            >
+              {tab === 'deposit' ? 'Catat Deposit Baru' : 'Catat Withdrawal'}
+            </button>
+          </form>
+        )}
+
+        {/* Recent Capital Transactions */}
+        {capitalTransactions.length > 0 && (
+          <div className="mt-5 pt-4 border-t border-inherit">
+            <h4 className="text-xs font-semibold uppercase tracking-wider opacity-70 mb-2">
+              Riwayat Arus Kas Modal
+            </h4>
+            <div className="space-y-2 max-h-36 overflow-y-auto">
+              {capitalTransactions.map((c) => (
+                <div
+                  key={c.id}
+                  className="flex items-center justify-between text-xs p-2.5 rounded-lg bg-white/5"
+                >
+                  <div>
+                    <span
+                      className={`font-semibold uppercase mr-2 ${
+                        c.type === 'deposit' ? 'text-emerald-400' : 'text-amber-400'
+                      }`}
+                    >
+                      {c.type}
+                    </span>
+                    <span className="opacity-70">{c.date}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold">{formatIDR(c.amountIDR)}</span>
+                    <button
+                      onClick={() => onDeleteTransaction(c.id)}
+                      className="text-rose-400 hover:underline"
+                    >
+                      ×
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
